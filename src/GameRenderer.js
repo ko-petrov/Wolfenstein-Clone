@@ -1,6 +1,9 @@
 /**
  * Класс для отрисовки игры
  */
+const ENEMY_SPRITE_W = 64;
+const ENEMY_SPRITE_H = 128;
+
 export class GameRenderer {
     constructor(canvas, width, height) {
         this.canvas = canvas;
@@ -108,6 +111,68 @@ export class GameRenderer {
     setBobbing(bobbing) {
         this.bobbing = bobbing;
     }
+
+    hudFont(size) {
+        return `${size}px "Press Start 2P", monospace`;
+    }
+
+    measureHudText(ctx, text) {
+        const m = ctx.measureText(text);
+        const asc = m.actualBoundingBoxAscent || 13;
+        const desc = m.actualBoundingBoxDescent || 3;
+        return { width: m.width, asc, desc, height: asc + desc };
+    }
+
+    roundedRectPath(ctx, x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.arcTo(x + w, y, x + w, y + r, r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+        ctx.lineTo(x + r, y + h);
+        ctx.arcTo(x, y + h, x, y + h - r, r);
+        ctx.lineTo(x, y + r);
+        ctx.arcTo(x, y, x + r, y, r);
+        ctx.closePath();
+    }
+
+    drawPanel(ctx, x, y, w, h) {
+        ctx.save();
+        const grad = ctx.createLinearGradient(0, y, 0, y + h);
+        grad.addColorStop(0, 'rgba(48, 45, 38, 0.92)');
+        grad.addColorStop(0.5, 'rgba(36, 33, 28, 0.92)');
+        grad.addColorStop(1, 'rgba(24, 22, 18, 0.92)');
+        this.roundedRectPath(ctx, x, y, w, h, 6);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(146, 120, 62, 0.9)';
+        ctx.stroke();
+        this.roundedRectPath(ctx, x + 3, y + 3, w - 6, h - 6, 3);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255, 236, 190, 0.10)';
+        ctx.stroke();
+        const inset = Math.max(6, Math.min(9, Math.round(h * 0.18)));
+        const spots = [
+            [x + inset, y + inset],
+            [x + w - inset, y + inset],
+            [x + inset, y + h - inset],
+            [x + w - inset, y + h - inset]
+        ];
+        for (const [rx, ry] of spots) {
+            ctx.beginPath();
+            ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(176, 148, 84, 0.9)';
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(rx - 0.7, ry - 0.7, 0.9, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 244, 214, 0.8)';
+            ctx.fill();
+        }
+        ctx.restore();
+    }
     
     setShootState(shootTimer, recoil) {
         this.shootTimer = shootTimer;
@@ -159,9 +224,9 @@ export class GameRenderer {
 
         // 1. Очистка и отрисовка пола/потолка
         const horizonY = height / 2 + cameraBobY;
-        ctx.fillStyle = '#444';
+        ctx.fillStyle = '#3d382f';
         ctx.fillRect(0, 0, width, horizonY);
-        ctx.fillStyle = '#222';
+        ctx.fillStyle = '#241e15';
         ctx.fillRect(0, horizonY, width, height - horizonY);
 
         // 2. Raycasting
@@ -169,9 +234,9 @@ export class GameRenderer {
 
         // 3. Глобальный слой тумана
         const fogGradient = ctx.createLinearGradient(0, 0, 0, height);
-        fogGradient.addColorStop(0, 'rgba(68, 66, 68, 0.3)');
-        fogGradient.addColorStop(0.5, 'rgba(68, 68, 68, 0.7)');
-        fogGradient.addColorStop(1, 'rgba(68, 68, 68, 0.3)');
+        fogGradient.addColorStop(0, 'rgba(61, 56, 47, 0.3)');
+        fogGradient.addColorStop(0.5, 'rgba(61, 56, 47, 0.7)');
+        fogGradient.addColorStop(1, 'rgba(61, 56, 47, 0.3)');
         ctx.fillStyle = fogGradient;
         ctx.fillRect(0, 0, width, height);
 
@@ -304,7 +369,7 @@ export class GameRenderer {
             const colorY = { r: 225, g: 225, b: 200 };
 
             const baseColor = side === 0 ? colorX : colorY;
-            const fogColor = { r: 68, g: 68, b: 68 };
+            const fogColor = { r: 61, g: 56, b: 47 };
 
             const r = Math.floor(baseColor.r * (1 - fogFactor) + fogColor.r * fogFactor);
             const g = Math.floor(baseColor.g * (1 - fogFactor) + fogColor.g * fogFactor);
@@ -332,13 +397,12 @@ export class GameRenderer {
         const startX = margin;
         const startY = margin;
 
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-        ctx.fillRect(startX, startY, minimapSize, minimapSize);
+        this.drawPanel(ctx, startX, startY, minimapSize, minimapSize);
 
+        ctx.fillStyle = '#8f8570';
         for (let y = 0; y < MAP_HEIGHT; y++) {
             for (let x = 0; x < MAP_WIDTH; x++) {
                 if (map[y][x] === 1) {
-                    ctx.fillStyle = '#888';
                     ctx.fillRect(startX + x * mapScale, startY + y * mapScale, mapScale, mapScale);
                 }
             }
@@ -347,27 +411,32 @@ export class GameRenderer {
         const playerMiniX = startX + (player.x / TILE_SIZE) * mapScale;
         const playerMiniY = startY + (player.y / TILE_SIZE) * mapScale;
 
-        ctx.fillStyle = 'red';
+        ctx.fillStyle = '#e0342c';
         ctx.beginPath();
         ctx.arc(playerMiniX, playerMiniY, mapScale / 2, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
 
-        ctx.strokeStyle = 'red';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#e0342c';
+        ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(playerMiniX, playerMiniY);
         ctx.lineTo(playerMiniX + Math.cos(player.angle) * mapScale * 2, playerMiniY + Math.sin(player.angle) * mapScale * 2);
         ctx.stroke();
-        
+
         for (let item of loot) {
             const itemMiniX = startX + (item.x / TILE_SIZE) * mapScale;
             const itemMiniY = startY + (item.y / TILE_SIZE) * mapScale;
-            ctx.fillStyle = '#00FF00';
-            ctx.beginPath();
-            ctx.arc(itemMiniX, itemMiniY, mapScale / 3, 0, Math.PI * 2);
-            ctx.fill();
+            const s = Math.max(5, mapScale * 0.5);
+            ctx.fillStyle = '#f5f0e0';
+            ctx.fillRect(itemMiniX - s / 2, itemMiniY - s / 2, s, s);
+            ctx.fillStyle = '#d63a30';
+            ctx.fillRect(itemMiniX - s / 6, itemMiniY - s * 0.36, s / 3, s * 0.72);
+            ctx.fillRect(itemMiniX - s * 0.36, itemMiniY - s / 6, s * 0.72, s / 3);
         }
-        
+
         for (let coin of coins) {
             const coinMiniX = startX + (coin.x / TILE_SIZE) * mapScale;
             const coinMiniY = startY + (coin.y / TILE_SIZE) * mapScale;
@@ -375,333 +444,346 @@ export class GameRenderer {
             ctx.beginPath();
             ctx.arc(coinMiniX, coinMiniY, mapScale / 3, 0, Math.PI * 2);
             ctx.fill();
+            ctx.strokeStyle = 'rgba(122, 86, 15, 0.9)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
         }
     }
     
     renderEnemies(ctx, zBuffer, horizonY, cameraBobX, player, enemies) {
-        for (let enemy of enemies) {
-            if (enemy.isDead) continue;
-            
+        // Сортировка по убыванию расстояния: дальние рисуются первыми,
+        // ближние — поверх, чтобы ближний враг перекрывал дальний
+        const sortedEnemies = enemies
+            .filter(e => !e.isDead)
+            .sort((a, b) => {
+                const da = (a.x - player.x) ** 2 + (a.y - player.y) ** 2;
+                const db = (b.x - player.x) ** 2 + (b.y - player.y) ** 2;
+                return db - da;
+            });
+
+        ctx.imageSmoothingEnabled = false;
+
+        for (let enemy of sortedEnemies) {
+
             const dx = enemy.x - player.x;
             const dy = enemy.y - player.y;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            
+
             const angleToEnemy = Math.atan2(dy, dx);
             let angleDiff = angleToEnemy - player.angle;
-            
+
             while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
             while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
 
             if (Math.abs(angleDiff) < player.fov / 2 && dist > 10) {
                 const screenX = (0.5 * (angleDiff / (player.fov / 2)) + 0.5) * this.width + cameraBobX;
-                const spriteHeight = this.height * (enemy.height || 100) / dist * 1;
-                const spriteWidth = spriteHeight * 0.35;
+                const spriteHeight = this.height * (enemy.height || 100) / dist;
+                const spriteWidth = spriteHeight * (ENEMY_SPRITE_W / ENEMY_SPRITE_H);
 
                 const spriteLeft = Math.max(0, Math.floor(screenX - spriteWidth / 2));
                 const spriteRight = Math.min(this.width, Math.ceil(screenX + spriteWidth / 2));
 
-                ctx.save();
-                const spriteTopY = horizonY - spriteHeight * 0.3;
-                ctx.translate(screenX, spriteTopY + spriteHeight / 2);
+                // Стопы — точно на уровне пола на дистанции врага:
+                // низ стены на расстоянии dist лежит в horizonY + (height / dist) * 32,
+                // а spriteHeight = height * 50 / dist, т.е. 0.64 * spriteHeight
+                const feetY = horizonY + spriteHeight * 0.64;
+                const spriteTopY = feetY - spriteHeight;
 
-                const khakiBase = enemy.isHit ? '#4B5320' : '#556B2F';
-                const khakiLight = enemy.isHit ? '#6B7538' : '#808000';
-                const khakiDark = enemy.isHit ? '#2F3318' : '#3B4218';
-                const helmetColor = enemy.isHit ? '#3B4218' : '#4B5320';
-                const skinColor = enemy.isHit ? '#A0522D' : '#D2691E';
-                
-                // Ноги
-                ctx.fillStyle = khakiBase;
-                const legWidth = spriteWidth * 0.22;
-                const legHeight = spriteHeight * 0.35;
-                
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.64 && relativeX <= -0.2) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
-                    if (relativeX >= 0.2 && relativeX <= 0.62) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
+                // Поза: выстрел (вспышка) / прицеливание (ствол поворачивается
+                // на игрока) / боевая стойка (оружие вбок)
+                let pose;
+                if (enemy.shootFlashTime > 0) {
+                    pose = 'shoot';
+                } else if (enemy.isAiming) {
+                    // Прогресс поворота (0..1) по таймеру прицеливания
+                    const total = enemy.aimingDelay || 1;
+                    const progress = Math.max(0, Math.min(1, 1 - enemy.aimingTimer / total));
+                    pose = progress < 0.5 ? 'aim1' : 'aim2';
+                } else {
+                    pose = 'combat';
                 }
-                
-                // Камуфляжные пятна на ногах
-                ctx.fillStyle = khakiLight;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.56 && relativeX <= -0.16) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.7, 1, legHeight * 0.3);
-                    }
-                    if (relativeX >= 0.28 && relativeX <= 0.58) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.8, 1, legHeight * 0.25);
-                    }
-                }
-                
-                // Обводка ног
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.64 && relativeX <= -0.60) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
-                    if (relativeX >= -0.24 && relativeX <= -0.20) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
-                    if (relativeX >= 0.20 && relativeX <= 0.24) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
-                    if (relativeX >= 0.58 && relativeX <= 0.62) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + (spriteHeight - legHeight), 1, legHeight);
-                    }
-                }
+                const sprite = this.getEnemySprite(enemy.enemyType, enemy.isHit, pose);
 
-                // Ботинки
-                ctx.fillStyle = '#1a1a1a';
-                const bootHeight = spriteHeight * 0.08;
+                // По одному 1-пиксельному срезу спрайта на столбец экрана,
+                // с проверкой zBuffer — стены корректно перекрывают врага
                 for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
                     if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.64 && relativeX <= -0.2) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight - bootHeight, 1, bootHeight);
-                    }
-                    if (relativeX >= 0.2 && relativeX <= 0.62) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight - bootHeight, 1, bootHeight);
-                    }
+                    const relativeX = (screenXPos - screenX + spriteWidth / 2) / spriteWidth;
+                    if (relativeX < 0 || relativeX >= 1) continue;
+                    const srcX = Math.min(ENEMY_SPRITE_W - 1, Math.floor(relativeX * ENEMY_SPRITE_W));
+                    ctx.drawImage(sprite, srcX, 0, 1, ENEMY_SPRITE_H, screenXPos, spriteTopY, 1, spriteHeight);
                 }
-
-                // Шея
-                const neckWidth = spriteWidth * 0.20;
-                const neckHeight = spriteHeight * 0.12;
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.20) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.25, 1, neckHeight);
-                    }
-                }
-
-                // Туловище
-                ctx.fillStyle = khakiBase;
-                const torsoHeight = spriteHeight * 0.35;
-                const torsoTopY = -spriteHeight / 2 + spriteHeight * 0.3;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.64 && relativeX <= 0.64) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY, 1, torsoHeight);
-                    }
-                }
-          
-                // Камуфляжные пятна
-                ctx.fillStyle = khakiLight;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.5 && relativeX <= -0.1) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY + torsoHeight * 0.2, 1, torsoHeight * 0.25);
-                    }
-                    if (relativeX >= 0.1 && relativeX <= 0.45) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY + torsoHeight * 0.5, 1, torsoHeight * 0.3);
-                    }
-                }
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.3 && relativeX <= -0.1) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY + torsoHeight * 0.4, 1, torsoHeight * 0.2);
-                    }
-                }
-          
-                // Обводка туловища
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.64 && relativeX <= -0.60) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY, 1, torsoHeight);
-                    }
-                    if (relativeX >= 0.60 && relativeX <= 0.64) {
-                        ctx.fillRect(screenXPos - screenX, torsoTopY, 1, torsoHeight);
-                    }
-                }
-
-                // Руки
-                const armWidth = spriteWidth * 0.12;
-                const armHeight = spriteHeight * 0.4;
-                
-                ctx.fillStyle = khakiBase;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.96 && relativeX <= -0.72) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                }
-                ctx.fillStyle = khakiLight;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.92 && relativeX <= -0.76) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.5, 1, armHeight * 0.3);
-                    }
-                }
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= -0.96 && relativeX <= -0.92) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                    if (relativeX >= -0.76 && relativeX <= -0.72) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                }
-                
-                ctx.fillStyle = khakiBase;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= 0.72 && relativeX <= 0.96) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                }
-                ctx.fillStyle = khakiLight;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= 0.76 && relativeX <= 0.92) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.45, 1, armHeight * 0.35);
-                    }
-                }
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (relativeX >= 0.72 && relativeX <= 0.76) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                    if (relativeX >= 0.92 && relativeX <= 0.96) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.35, 1, armHeight);
-                    }
-                }
-
-                // Лицо
-                const faceWidth = spriteWidth * 0.28;
-                const faceHeight = spriteHeight * 0.18;
-                ctx.fillStyle = skinColor;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.28) {
-                        const normalizedX = relativeX / 0.28;
-                        const y = Math.sqrt(1 - normalizedX * normalizedX * 0.5) * 0.85;
-                        const faceHeightAtX = y * faceHeight;
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.20 - faceHeightAtX / 2, 1, faceHeightAtX);
-                    }
-                }
-
-                // Шлем
-                const helmetRadius = spriteWidth * 0.30;
-                ctx.fillStyle = helmetColor;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.45) {
-                        const normalizedX = relativeX / 0.45;
-                        const y = Math.sqrt(1 - normalizedX * normalizedX);
-                        const helmetHeightAtX = y * helmetRadius;
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.18 - helmetHeightAtX, 1, helmetHeightAtX);
-                    }
-                }
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.45) {
-                        const normalizedX = relativeX / 0.45;
-                        const y = Math.sqrt(1 - normalizedX * normalizedX);
-                        const helmetHeightAtX = y * helmetRadius;
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.18 - helmetHeightAtX, 1, 2);
-                    }
-                }
-                ctx.fillStyle = khakiDark;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.40) {
-                        ctx.fillRect(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.15, 1, helmetRadius * 0.15);
-                    }
-                }
-
-                // Глаза и рот
-                const faceY = -spriteHeight / 2 + spriteHeight * 0.22;
-                const eyeOffset = spriteWidth * 0.08;
-                const eyeSize = spriteWidth * 0.05;
-                
-                ctx.fillStyle = enemy.isHit ? '#8B0000' : '#000';
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX - (-0.16)) <= 0.1) {
-                        const normalizedX = (relativeX + 0.16) / 0.1;
-                        const y = Math.sqrt(1 - normalizedX * normalizedX);
-                        const eyeHeightAtX = y * eyeSize * 2;
-                        ctx.fillRect(screenXPos - screenX, faceY - eyeHeightAtX / 2, 1, eyeHeightAtX);
-                    }
-                    if (Math.abs(relativeX - 0.16) <= 0.1) {
-                        const normalizedX = (relativeX - 0.16) / 0.1;
-                        const y = Math.sqrt(1 - normalizedX * normalizedX);
-                        const eyeHeightAtX = y * eyeSize * 2;
-                        ctx.fillRect(screenXPos - screenX, faceY - eyeHeightAtX / 2, 1, eyeHeightAtX);
-                    }
-                }
-
-                ctx.strokeStyle = enemy.isHit ? '#8B0000' : '#000';
-                ctx.lineWidth = 1.5;
-                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                    if (dist >= zBuffer[screenXPos] * 64) continue;
-                    const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                    if (Math.abs(relativeX) <= 0.2) {
-                        ctx.beginPath();
-                        if (enemy.isHit) {
-                            const normalizedX = relativeX / 0.2;
-                            const y = Math.sqrt(1 - normalizedX * normalizedX) * 0.1;
-                            ctx.moveTo(screenXPos - screenX, faceY + faceHeight * 0.4);
-                            ctx.lineTo(screenXPos - screenX, faceY + faceHeight * 0.4 + y * faceHeight * 0.35);
-                        } else {
-                            ctx.moveTo(screenXPos - screenX, faceY + faceHeight * 0.4);
-                            ctx.lineTo(screenXPos - screenX, faceY + faceHeight * 0.4);
-                        }
-                        ctx.stroke();
-                    }
-                }
-
-                // "X" при попадании
-                if (enemy.isHit) {
-                    ctx.strokeStyle = '#FF0000';
-                    ctx.lineWidth = 2.5;
-                    for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
-                        if (dist >= zBuffer[screenXPos] * 64) continue;
-                        const relativeX = (screenXPos - screenX) / spriteWidth * 2;
-                        if (Math.abs(relativeX) <= 0.5) {
-                            const normalizedX = relativeX / 0.5;
-                            const y1 = Math.abs(normalizedX) * helmetRadius * 0.4;
-                            ctx.beginPath();
-                            ctx.moveTo(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.15 - y1);
-                            ctx.lineTo(screenXPos - screenX, -spriteHeight / 2 + spriteHeight * 0.15 - y1 + 2);
-                            ctx.stroke();
-                        }
-                    }
-                }
-
-                ctx.restore();
             }
         }
+
+        ctx.imageSmoothingEnabled = true;
+    }
+
+    getEnemySprite(type, isHit, pose = 'combat') {
+        if (!this._enemySpriteCache) this._enemySpriteCache = {};
+        const safeType = type || 'normal';
+        const key = safeType + '|' + (isHit ? 1 : 0) + '|' + pose;
+        if (this._enemySpriteCache[key]) return this._enemySpriteCache[key];
+
+        let sprite;
+        if (isHit) {
+            sprite = document.createElement('canvas');
+            sprite.width = ENEMY_SPRITE_W;
+            sprite.height = ENEMY_SPRITE_H;
+            const g = sprite.getContext('2d');
+            g.drawImage(this.getEnemySprite(safeType, false, pose), 0, 0);
+            // Красная подсветка по контуру спрайта (только непустые пиксели)
+            g.globalCompositeOperation = 'source-atop';
+            g.fillStyle = 'rgba(255, 45, 40, 0.5)';
+            g.fillRect(0, 0, ENEMY_SPRITE_W, ENEMY_SPRITE_H);
+            g.globalCompositeOperation = 'source-over';
+            // "X" на глазах
+            g.fillStyle = '#ff2f2f';
+            for (let i = 0; i <= 14; i++) {
+                const x = 25 + i;
+                const y1 = 27 + i * (10 / 14);
+                const y2 = 37 - i * (10 / 14);
+                g.fillRect(x, y1 - 1, 2, 3);
+                g.fillRect(x, y2 - 1, 2, 3);
+            }
+        } else {
+            sprite = this.buildEnemySprite(safeType, pose);
+        }
+
+        this._enemySpriteCache[key] = sprite;
+        return sprite;
+    }
+
+    buildEnemySprite(type, pose = 'combat') {
+        const palettes = {
+            normal: {
+                uniform: '#5c6b33', uniformDark: '#3c471f',
+                helmet: '#4d5c2a', helmetDark: '#333f1c',
+                skin: '#d9a06b', skinDark: '#a97a4d',
+                boots: '#232323', bootLight: '#4a4a4a',
+                belt: '#3b2d1c', buckle: '#9a8a52',
+                gun: '#2a2a2a', wood: '#5c4023'
+            },
+            coward: {
+                uniform: '#7a8155', uniformDark: '#565c39',
+                helmet: '#8a7a52', helmetDark: '#66593a',
+                skin: '#d9a06b', skinDark: '#a97a4d',
+                boots: '#2a2a2a', bootLight: '#545454',
+                belt: '#4a3a24', buckle: '#a8985f',
+                gun: '#2f2f2f', wood: '#66492a'
+            },
+            assault: {
+                uniform: '#46522c', uniformDark: '#2c351a',
+                helmet: '#2f3a1e', helmetDark: '#1d2511',
+                skin: '#d9a06b', skinDark: '#a97a4d',
+                boots: '#1d1d1d', bootLight: '#424242',
+                belt: '#2f2416', buckle: '#8f7f49',
+                gun: '#1f1f1f', wood: '#4d341d'
+            }
+        };
+        const p = palettes[type] || palettes.normal;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = ENEMY_SPRITE_W;
+        canvas.height = ENEMY_SPRITE_H;
+        const g = canvas.getContext('2d');
+        const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+
+        // Шея (под воротником)
+        R(28, 38, 8, 6, p.skinDark);
+
+        // Ноги
+        R(19, 82, 12, 34, p.uniform);
+        R(19, 82, 2, 34, p.uniformDark);
+        R(34, 82, 12, 34, p.uniform);
+        R(44, 82, 2, 34, p.uniformDark);
+        R(19, 108, 12, 4, p.uniformDark);
+        R(34, 108, 12, 4, p.uniformDark);
+
+        // Ботинки
+        R(17, 112, 14, 14, p.boots);
+        R(33, 112, 14, 14, p.boots);
+        R(16, 120, 15, 6, p.boots);
+        R(33, 120, 15, 6, p.boots);
+        R(17, 112, 14, 2, p.bootLight);
+        R(33, 112, 14, 2, p.bootLight);
+
+        // Туловище
+        R(17, 42, 30, 40, p.uniform);
+        R(17, 42, 2, 40, p.uniformDark);
+        R(45, 42, 2, 40, p.uniformDark);
+        R(31, 46, 2, 34, p.uniformDark);
+        R(30, 52, 4, 2, p.belt);
+        R(30, 62, 4, 2, p.belt);
+        R(30, 72, 4, 2, p.belt);
+        R(24, 42, 16, 4, p.uniformDark);
+
+        // Пояс с пряжкой
+        R(17, 76, 30, 5, p.belt);
+        R(29, 77, 6, 3, p.buckle);
+
+        if (pose === 'shoot') {
+            // Выстрел: винтовка направлена прямо на игрока (дуло к камере),
+            // дуло крупнее — отдача на камеру.
+            const s = 1;
+
+            // Плечи
+            R(9, 44, 8, 13, p.uniform);
+            R(9, 44, 2, 13, p.uniformDark);
+            R(47, 44, 8, 13, p.uniform);
+            R(53, 44, 2, 13, p.uniformDark);
+            if (type === 'assault') {
+                R(47, 50, 8, 5, '#b3241f');
+            }
+
+            // Предплечья, вытянутые вперёд (к камере)
+            R(12, 54, 11, 8, p.uniform);
+            R(12, 54, 11, 2, p.uniformDark);
+            R(41, 54, 11, 8, p.uniform);
+            R(41, 54, 11, 2, p.uniformDark);
+
+            // Ствольная коробка (видна вокруг ствола)
+            R(24 - s, 51 - s, 16 + 2 * s, 16 + 2 * s, p.gun);
+            R(24 - s, 51 - s, 16 + 2 * s, 2, 'rgba(0, 0, 0, 0.3)');
+            R(24 - s, 65 + s, 16 + 2 * s, 2, 'rgba(0, 0, 0, 0.3)');
+
+            // Дуло (смотрит прямо на нас)
+            const C = (x, y, r, c) => {
+                g.fillStyle = c;
+                g.beginPath();
+                g.arc(x, y, r, 0, Math.PI * 2);
+                g.fill();
+            };
+            C(32, 59, 6 + s, p.gun);
+            C(32, 59, 6 + s, 'rgba(255, 255, 255, 0.12)');
+            C(32, 59, 4 + s, '#161616');
+            C(32, 59, 2 + s, '#050505');
+            R(28, 54, 2, 2, 'rgba(255, 255, 255, 0.35)');
+
+            // Кисти рук по бокам от ствола
+            R(21, 57, 5, 9, p.skin);
+            R(21, 57, 5, 2, p.skinDark);
+            R(38, 57, 5, 9, p.skin);
+            R(38, 57, 5, 2, p.skinDark);
+
+            // Вспышка выстрела — звезда из дула
+            R(29, 38, 6, 42, 'rgba(255, 190, 50, 0.95)');
+            R(12, 56, 40, 6, 'rgba(255, 190, 50, 0.95)');
+            R(24, 48, 16, 22, 'rgba(255, 220, 120, 1)');
+            R(28, 52, 8, 14, '#fff3c0');
+            R(30, 55, 4, 8, '#fffbe8');
+        } else if (pose === 'aim1' || pose === 'aim2') {
+            // Промежуточные позы: ствол поворачивается к игроку
+            this.drawAimingGun(g, p, type, pose === 'aim1' ? 0.35 : 0.7);
+        } else {
+            // Боевая стойка: винтовка горизонтально у груди, дуло вправо.
+            // Плечи
+            R(9, 44, 8, 17, p.uniform);
+            R(9, 44, 2, 17, p.uniformDark);
+            R(47, 44, 8, 17, p.uniform);
+            R(53, 44, 2, 17, p.uniformDark);
+            if (type === 'assault') {
+                R(47, 52, 8, 5, '#b3241f');
+            }
+
+            // Предплечья, идущие к винтовке
+            R(11, 56, 13, 8, p.uniform);
+            R(11, 56, 13, 2, p.uniformDark);
+            R(40, 56, 13, 8, p.uniform);
+            R(40, 56, 13, 2, p.uniformDark);
+
+            // Винтовка
+            R(12, 55, 10, 11, p.wood);   // приклад
+            R(22, 56, 27, 8, p.gun);      // ствольная коробка
+            R(49, 57, 9, 6, p.gun);       // ствол
+            R(58, 58, 3, 4, p.gun);       // дульная протрава
+            R(44, 53, 4, 3, p.gun);       // прицел
+            R(30, 64, 7, 8, p.wood);      // магазин
+
+            // Кисти рук на винтовке
+            R(21, 60, 7, 8, p.skin);
+            R(21, 60, 7, 2, p.skinDark);
+            R(41, 60, 7, 8, p.skin);
+            R(41, 60, 7, 2, p.skinDark);
+        }
+
+        // Лицо
+        R(23, 25, 18, 13, p.skin);
+        R(37, 25, 4, 13, p.skinDark);
+        R(26, 30, 3, 2, '#141414');
+        R(35, 30, 3, 2, '#141414');
+        R(29, 35, 6, 1, '#7a4a2a');
+
+        // Головной убор
+        if (type === 'coward') {
+            R(24, 12, 16, 4, p.helmet);
+            R(22, 16, 20, 5, p.helmet);
+            R(21, 21, 22, 4, p.helmet);
+            R(23, 24, 18, 1, p.helmetDark);
+        } else {
+            R(26, 8, 12, 4, p.helmet);
+            R(23, 12, 18, 5, p.helmet);
+            R(21, 17, 22, 5, p.helmet);
+            R(19, 22, 26, 3, p.helmet);
+            R(19, 24, 26, 1, p.helmetDark);
+            R(26, 9, 4, 2, p.helmetDark);
+        }
+
+        return canvas;
+    }
+
+    /**
+     * Промежуточная поза прицеливания: ствол поворачивается из положения
+     * "вбок" (t = 0) в положение "прямо на игрока" (t = 1).
+     * Чем ближе t к 1, тем короче выглядит ствол (уходит к камере),
+     * а дуло — тем крупнее.
+     */
+    drawAimingGun(g, p, type, t) {
+        const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+        const C = (x, y, r, c) => {
+            g.fillStyle = c;
+            g.beginPath();
+            g.arc(x, y, r, 0, Math.PI * 2);
+            g.fill();
+        };
+        const L = (a, b) => a + (b - a) * t;
+
+        // Плечи
+        R(9, 44, 8, 17, p.uniform);
+        R(9, 44, 2, 17, p.uniformDark);
+        R(47, 44, 8, 17, p.uniform);
+        R(53, 44, 2, 17, p.uniformDark);
+        if (type === 'assault') {
+            R(47, L(52, 50), 8, 5, '#b3241f');
+        }
+
+        // Предплечья
+        R(L(11, 12), L(56, 54), L(13, 11), 8, p.uniform);
+        R(L(11, 12), L(56, 54), L(13, 11), 2, p.uniformDark);
+        R(L(40, 41), L(56, 54), L(13, 11), 8, p.uniform);
+        R(L(40, 41), L(56, 54), L(13, 11), 2, p.uniformDark);
+
+        // Геометрия винтовки: ствол укорачивается к камере, дуло растёт
+        const xL = L(12, 26);   // левый край (приклад)
+        const xR = L(61, 38);   // правый край (дуло)
+        const yT = L(56, 50);   // верх ствольной коробки
+        const hB = L(8, 18);    // высота ствольной коробки
+        const rM = L(2.5, 7);   // радиус дула
+        const mx = L(59, 32);   // центр дула
+
+        R(xL, 55, 10, 11, p.wood);                                    // приклад
+        R(xL + 9, yT, Math.max(4, xR - xL - 9 - rM), hB, p.gun);      // ствольная коробка
+        R(xR - 12, yT + 1, 8, 6, p.gun);                              // ствол
+        if (t < 0.8) R(xR - 18, yT - 3, 4, 3, p.gun);                // прицел
+        R(L(30, 28), 64, 7, 8, p.wood);                               // магазин
+        C(mx, 59, rM, p.gun);
+        C(mx, 59, rM * 0.65, '#161616');
+
+        // Кисти рук
+        R(21, L(60, 57), 7, 8, p.skin);
+        R(21, L(60, 57), 7, 2, p.skinDark);
+        R(L(41, 38), L(60, 57), L(7, 5), 8, p.skin);
+        R(L(41, 38), L(60, 57), L(7, 5), 2, p.skinDark);
     }
     
     renderLoot(ctx, zBuffer, horizonY, cameraBobX, player, loot) {
@@ -1310,39 +1392,49 @@ export class GameRenderer {
     
     renderScore(ctx, width, coinsCollected) {
         const margin = 20;
-        const x = width - margin;
-        const y = margin;
-        
+        const padX = 14;
+        const padY = 12;
+
         const text = `Монеты: ${coinsCollected}`;
-        ctx.font = 'bold 24px Arial';
-        const textWidth = ctx.measureText(text).width;
-        
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.fillRect(x - textWidth - 10, y - 20, textWidth + 20, 35);
-        
-        ctx.fillStyle = '#FFD700';
-        ctx.textAlign = 'right';
-        ctx.fillText(text, x - 10, y + 10);
-        
+        ctx.font = this.hudFont(16);
+        const tm = this.measureHudText(ctx, text);
+
+        const w = Math.ceil(tm.width) + padX * 2;
+        const h = Math.ceil(tm.height) + padY * 2;
+        const px = width - margin - w;
+        const py = margin;
+
+        this.drawPanel(ctx, px, py, w, h);
+
+        ctx.fillStyle = '#ffd257';
+        ctx.textAlign = 'left';
+        ctx.fillText(text, px + padX, py + padY + tm.asc);
+
         ctx.textAlign = 'left';
     }
     
     renderLevel(ctx, width, currentLevel) {
         const margin = 20;
-        const x = width - margin;
-        const y = 60; // Под уровнем монет
-        
+        const padX = 14;
+        const padY = 12;
+
         const text = `Уровень: ${currentLevel}`;
-        ctx.font = 'bold 24px Arial';
-        const textWidth = ctx.measureText(text).width;
-        
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.fillRect(x - textWidth - 10, y - 20, textWidth + 20, 35);
-        
-        ctx.fillStyle = '#00BFFF';
-        ctx.textAlign = 'right';
-        ctx.fillText(text, x - 10, y + 10);
-        
+        ctx.font = this.hudFont(16);
+        const tm = this.measureHudText(ctx, text);
+
+        const scoreHeight = Math.ceil(this.measureHudText(ctx, 'Монеты: 10').height) + padY * 2;
+
+        const w = Math.ceil(tm.width) + padX * 2;
+        const h = Math.ceil(tm.height) + padY * 2;
+        const px = width - margin - w;
+        const py = margin + scoreHeight + 14;
+
+        this.drawPanel(ctx, px, py, w, h);
+
+        ctx.fillStyle = '#e8d5a3';
+        ctx.textAlign = 'left';
+        ctx.fillText(text, px + padX, py + padY + tm.asc);
+
         ctx.textAlign = 'left';
     }
     
@@ -1350,15 +1442,31 @@ export class GameRenderer {
         const margin = 20;
         const x = margin;
         const y = height - margin;
-        
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.fillRect(x, y - 35, 150, 45);
-        
-        ctx.fillStyle = '#FF0000';
-        ctx.font = 'bold 24px Arial';
+        const pw = 150;
+        const ph = 45;
+        const px = x;
+        const py = y - 35;
+
+        this.drawPanel(ctx, px, py, pw, ph);
+
+        const text = `HP: ${Math.floor(health)}/${Math.floor(maxHealth)}`;
+        ctx.font = this.hudFont(12);
+        const tm = this.measureHudText(ctx, text);
+
+        const crossSize = 20;
+        const gap = 10;
+        const startX = px + (pw - (crossSize + gap + Math.ceil(tm.width))) / 2;
+        const centerY = py + ph / 2;
+        const cx = startX + crossSize / 2;
+
+        ctx.fillStyle = '#d63a30';
+        ctx.fillRect(cx - 3, centerY - 10, 6, 20);
+        ctx.fillRect(cx - 10, centerY - 3, 20, 6);
+
+        ctx.fillStyle = '#e05545';
         ctx.textAlign = 'left';
-        ctx.fillText(`HP: ${Math.floor(health)}/${Math.floor(maxHealth)}`, x + 10, y - 10);
-        
+        ctx.fillText(text, startX + crossSize + gap, centerY + (tm.asc - tm.desc) / 2);
+
         ctx.textAlign = 'left';
     }
     
@@ -1366,66 +1474,330 @@ export class GameRenderer {
         const margin = 20;
         const x = width - margin;
         const y = height - margin;
-        
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-        ctx.fillRect(x - 100, y - 35, 110, 45);
-        
-        ctx.fillStyle = '#FFD700';
-        ctx.font = 'bold 24px Arial';
-        ctx.textAlign = 'right';
-        
+        const pw = 110;
+        const ph = 45;
+        const px = x - 100;
+        const py = y - 35;
+
+        this.drawPanel(ctx, px, py, pw, ph);
+
         let ammoText = `${weapon.ammo}/∞`;
-        
+
         if (weapon.isReloading) {
             ammoText = '-/∞';
         }
-        
-        ctx.fillText(ammoText, x - 10, y - 10);
-        
+
+        ctx.font = this.hudFont(13);
+        const tm = this.measureHudText(ctx, ammoText);
+
+        const iconW = 15;
+        const iconH = 23;
+        const gap = 10;
+        const startX = px + (pw - (iconW + gap + Math.ceil(tm.width))) / 2;
+        const centerY = py + ph / 2;
+        const bx = startX;
+        const by = centerY - iconH / 2;
+
+        ctx.fillStyle = '#d8bd6e';
+        ctx.beginPath();
+        ctx.moveTo(bx + 5, by + 9);
+        ctx.lineTo(bx + 13, by + 9);
+        ctx.lineTo(bx + 9, by);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#c9a24a';
+        ctx.fillRect(bx + 5, by + 9, 8, 11);
+        ctx.fillStyle = '#8a6f33';
+        ctx.fillRect(bx + 3, by + 20, 12, 3);
+
+        ctx.fillStyle = '#e6c66a';
+        ctx.textAlign = 'left';
+        ctx.fillText(ammoText, startX + iconW + gap, centerY + (tm.asc - tm.desc) / 2);
+
         ctx.textAlign = 'left';
     }
     
     renderGameOver(ctx, width, height, isVictory, coinsCollected, enemiesKilled, currentLevel) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+        ctx.fillStyle = 'rgba(10, 8, 6, 0.85)';
         ctx.fillRect(0, 0, width, height);
-        
+
+        ctx.save();
         ctx.textAlign = 'center';
-        
+
+        const lineY = height / 2 - 140;
+        ctx.strokeStyle = 'rgba(176, 148, 84, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(width / 2 - 200, lineY);
+        ctx.lineTo(width / 2 - 12, lineY);
+        ctx.moveTo(width / 2 + 12, lineY);
+        ctx.lineTo(width / 2 + 200, lineY);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(176, 148, 84, 0.9)';
+        ctx.beginPath();
+        ctx.moveTo(width / 2, lineY - 7);
+        ctx.lineTo(width / 2 + 7, lineY);
+        ctx.lineTo(width / 2, lineY + 7);
+        ctx.lineTo(width / 2 - 7, lineY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 3;
+
         if (isVictory) {
             if (currentLevel >= 10) {
-                ctx.fillStyle = '#FFD700';
-                ctx.font = 'bold 48px Arial';
+                ctx.fillStyle = '#ffd257';
+                ctx.font = this.hudFont(26);
                 ctx.fillText('ПОЛНАЯ ПОБЕДА!', width / 2, height / 2 - 100);
-                
-                ctx.fillStyle = '#FFFFFF';
-                ctx.font = '28px Arial';
+
+                ctx.fillStyle = '#e8e2d0';
+                ctx.font = this.hudFont(15);
                 ctx.fillText('Вы прошли все 10 уровней!', width / 2, height / 2 - 50);
                 ctx.fillText('Игра пройдена!', width / 2, height / 2 - 10);
             } else {
-                ctx.fillStyle = '#00FF00';
-                ctx.font = 'bold 48px Arial';
+                ctx.fillStyle = '#ffd257';
+                ctx.font = this.hudFont(26);
                 ctx.fillText(`VICTORY!`, width / 2, height / 2 - 100);
-                
-                ctx.fillStyle = '#FFFFFF';
-                ctx.font = '28px Arial';
+
+                ctx.fillStyle = '#e8e2d0';
+                ctx.font = this.hudFont(15);
                 ctx.fillText(`Уровень ${currentLevel} пройден!`, width / 2, height / 2 - 50);
-                
-                ctx.font = '24px Arial';
+
+                ctx.font = this.hudFont(14);
                 ctx.fillText(`Собранные монеты: ${coinsCollected}`, width / 2, height / 2);
                 ctx.fillText(`Убито врагов: ${enemiesKilled}`, width / 2, height / 2 + 30);
             }
         } else {
-            ctx.fillStyle = '#FF0000';
-            ctx.font = 'bold 48px Arial';
+            ctx.fillStyle = '#d64541';
+            ctx.font = this.hudFont(26);
             ctx.fillText('GAME OVER', width / 2, height / 2 - 80);
-            
-            ctx.fillStyle = '#FFFFFF';
-            ctx.font = '24px Arial';
+
+            ctx.fillStyle = '#e8e2d0';
+            ctx.font = this.hudFont(14);
             ctx.fillText(`Уровень: ${currentLevel}`, width / 2, height / 2 - 30);
             ctx.fillText(`Собранные монеты: ${coinsCollected}`, width / 2, height / 2 + 10);
             ctx.fillText(`Убито врагов: ${enemiesKilled}`, width / 2, height / 2 + 40);
         }
-        
+
+        ctx.restore();
+    }
+
+    // ===================== МЕНЮ (стартовый экран / пауза) =====================
+
+    /**
+     * Отрисовка меню: громкость эффектов и музыки, подсказки по управлению,
+     * кнопка «Начать» / «Продолжить»
+     * @param {string} kind - 'start' (стартовый экран) или 'pause' (пауза)
+     * @param {Object} data - { sfxVolume, musicVolume, focus, hover, layout }
+     */
+    renderMenu(ctx, width, height, kind, data) {
+        const L = data.layout;
+        const s = L.s;
+
+        // Тёмный фон поверх игрового мира
+        ctx.fillStyle = 'rgba(8, 6, 4, 0.88)';
+        ctx.fillRect(0, 0, width, height);
+
+        // Панель в стилистике HUD
+        this.drawPanel(ctx, L.panel.x, L.panel.y, L.panel.w, L.panel.h);
+
+        // Заголовок
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 3;
+
+        if (kind === 'start') {
+            ctx.fillStyle = '#ffd257';
+            ctx.font = this.hudFont(Math.max(8, 20 * s));
+            ctx.fillText('WOLFENSTEIN CLONE', width / 2, L.titleY);
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+            ctx.fillStyle = '#a89a6a';
+            ctx.font = this.hudFont(Math.max(6, 9 * s));
+            ctx.fillText('RAYCASTER · 10 УРОВНЕЙ', width / 2, L.subtitleY);
+        } else {
+            ctx.fillStyle = '#ffd257';
+            ctx.font = this.hudFont(Math.max(10, 24 * s));
+            ctx.fillText('ПАУЗА', width / 2, L.titleY);
+        }
+        ctx.restore();
+
+        // Секция «Звук»
+        this.drawSectionHeading(ctx, 'ЗВУК', L.labelX, L.soundHeadingY,
+            L.panel.w - 64 * s, s);
+
+        // Слайдеры громкости
+        this.drawMenuSlider(ctx, L.sliders[0], data.sfxVolume,
+            data.focus === 1, data.hover === 1, 'ЭФФЕКТЫ', L, s);
+        this.drawMenuSlider(ctx, L.sliders[1], data.musicVolume,
+            data.focus === 2, data.hover === 2, 'МУЗЫКА', L, s);
+
+        // Секция «Управление»
+        this.drawSectionHeading(ctx, 'УПРАВЛЕНИЕ', L.labelX, L.controlsHeadingY,
+            L.panel.w - 64 * s, s);
+
+        // Подсказки: клавиатура/мышь и геймпад/тач
+        const leftHints = [
+            ['W A S D', '— ДВИЖЕНИЕ'],
+            ['SHIFT', '— БЕГ'],
+            ['МЫШЬ', '— ОБЗОР'],
+            ['ЛКМ / 1', '— ОГОНЬ'],
+            ['R', '— ПЕРЕЗАРЯДКА'],
+            ['ESC', '— ПАУЗА']
+        ];
+        const rightHints = [
+            ['СТИКИ', '— ДВИЖЕНИЕ'],
+            ['LB / RT', '— БЕГ / ОГОНЬ'],
+            ['B', '— ПЕРЕЗАРЯДКА'],
+            ['A', '— РЕСПАУН'],
+            ['ТАП', '— ВЫСТРЕЛ'],
+            ['КЛИК', '— ЗАХВАТ МЫШИ']
+        ];
+
+        for (let i = 0; i < leftHints.length; i++) {
+            this.drawHint(ctx, L.labelX, L.hintY0 + i * L.hintStep,
+                leftHints[i][0], leftHints[i][1], s);
+        }
+        for (let i = 0; i < rightHints.length; i++) {
+            this.drawHint(ctx, L.hintCol2X, L.hintY0 + i * L.hintStep,
+                rightHints[i][0], rightHints[i][1], s);
+        }
+
+        // Кнопка «Начать / Продолжить»
+        const b = L.button;
+        const isFocus = data.focus === 0;
+        const isHover = data.hover === 0;
+
+        ctx.save();
+        this.roundedRectPath(ctx, b.x, b.y, b.w, b.h, 4 * s);
+        if (isFocus || isHover) {
+            ctx.fillStyle = isFocus ? 'rgba(255, 210, 87, 0.20)' : 'rgba(146, 120, 62, 0.18)';
+            ctx.fill();
+        }
+        const pulse = isFocus ? 0.7 + 0.3 * Math.sin(Date.now() / 250) : 0.85;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = `rgba(255, 210, 87, ${pulse.toFixed(2)})`;
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffd257';
+        ctx.font = this.hudFont(Math.max(8, 12 * s));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(kind === 'start' ? 'НАЧАТЬ ИГРУ (ENTER)' : 'ПРОДОЛЖИТЬ (ESC)',
+            b.x + b.w / 2, b.y + b.h / 2 + 1);
+        ctx.restore();
+
+        // Подсказка по навигации
+        ctx.save();
+        ctx.fillStyle = '#8a7c58';
+        ctx.font = this.hudFont(Math.max(6, 8 * s));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('TAB — ВЫБОР    СТРЕЛКИ — ГРОМКОСТЬ    ENTER — ОК', width / 2, L.footerY);
+        ctx.restore();
+    }
+
+    /**
+     * Заголовок секции с декоративной линией
+     */
+    drawSectionHeading(ctx, text, x, y, lineW, s) {
+        ctx.save();
+        ctx.font = this.hudFont(Math.max(7, 11 * s));
         ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#b39a5e';
+        ctx.fillText(text, x, y);
+        const tw = ctx.measureText(text).width;
+        ctx.strokeStyle = 'rgba(146, 120, 62, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + tw + 10 * s, y - 4 * s);
+        ctx.lineTo(x + lineW, y - 4 * s);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    /**
+     * Слайдер громкости: метка, дорожка, заполнение, ручка, процент
+     */
+    drawMenuSlider(ctx, sl, value, focused, hovered, label, L, s) {
+        const cy = sl.y + sl.h / 2;
+
+        ctx.save();
+
+        // Метка
+        ctx.font = this.hudFont(Math.max(6, 10 * s));
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = focused ? '#ffd257' : '#e8d5a3';
+        ctx.fillText(label, L.labelX, cy);
+
+        // Рамка области выбора (видна под фокусом)
+        if (focused) {
+            this.roundedRectPath(ctx, sl.x - 6 * s, sl.y - 12 * s, sl.w + 12 * s, sl.h + 24 * s, 6 * s);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgba(255, 210, 87, 0.95)';
+            ctx.stroke();
+        }
+
+        // Дорожка
+        this.roundedRectPath(ctx, sl.x, sl.y, sl.w, sl.h, sl.h / 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = focused ? 'rgba(255, 210, 87, 0.7)' :
+            (hovered ? 'rgba(176, 148, 84, 0.9)' : 'rgba(146, 120, 62, 0.6)');
+        ctx.stroke();
+
+        // Заполнение
+        const fillW = Math.max(sl.h, sl.w * value);
+        if (value > 0.004) {
+            const grad = ctx.createLinearGradient(sl.x, 0, sl.x + sl.w, 0);
+            grad.addColorStop(0, '#8a6f33');
+            grad.addColorStop(1, '#ffd257');
+            this.roundedRectPath(ctx, sl.x, sl.y, fillW, sl.h, sl.h / 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+        }
+
+        // Ручка
+        const handleX = sl.x + sl.w * value;
+        ctx.beginPath();
+        ctx.arc(handleX, cy, sl.h * 0.95, 0, Math.PI * 2);
+        ctx.fillStyle = focused ? '#fff3c0' : '#ffd257';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.stroke();
+
+        // Процент
+        ctx.font = this.hudFont(Math.max(6, 10 * s));
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffd257';
+        ctx.fillText(`${Math.round(value * 100)}%`, L.pctX, cy);
+
+        ctx.restore();
+    }
+
+    /**
+     * Подсказка управления: клавиша (золото) + описание (светлое)
+     */
+    drawHint(ctx, x, y, keyPart, descPart, s) {
+        ctx.save();
+        ctx.font = this.hudFont(Math.max(6, 9 * s));
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = '#d8bd6e';
+        ctx.fillText(keyPart, x, y);
+        const w = ctx.measureText(keyPart).width;
+        ctx.fillStyle = '#b7ab8c';
+        ctx.fillText(descPart, x + w + 6 * s, y);
+        ctx.restore();
     }
 }

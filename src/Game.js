@@ -35,6 +35,24 @@ export class Game {
         this.gameOverIsWin = false;
         this.coinsCollected = 0;
         this.enemiesKilled = 0;
+
+        // Машинная состояний: 'menu' (стартовый экран) | 'playing' | 'paused' | 'gameover'
+        this.state = 'menu';
+
+        // Состояние меню (стартовый экран и пауза):
+        // focus: 0 = кнопка, 1 = слайдер эффектов, 2 = слайдер музыки
+        this.menu = {
+            focus: 0,
+            hover: -1,
+            drag: -1
+        };
+
+        // Подавить авто-паузу при программном снятии pointer lock
+        this._suppressLockPause = false;
+
+        // Момент последнего действия в меню — короткий интервал после него
+        // клик не захватывает мышь (например, клик по кнопке «Начать»)
+        this._menuActionTime = 0;
         
         // Уровень
         this.currentLevel = 1;
@@ -129,11 +147,19 @@ export class Game {
             // Инициализация аудио при первом нажатии
             if (!self.audioManager.isInitialized()) {
                 self.audioManager.init();
+                self.onAudioFirstInit();
             }
             
-            // Перезарядка (только когда не Game Over)
-            if (e.code === 'KeyR' && !self.isGameOver) {
-                self.reloadWeapon();
+            // Стартовый экран
+            if (self.state === 'menu') {
+                self.handleMenuKey(e, false);
+                return;
+            }
+            
+            // Меню паузы
+            if (self.state === 'paused') {
+                self.handleMenuKey(e, true);
+                return;
             }
             
             // Респаун/рестарт/переход (только когда Game Over)
@@ -150,10 +176,22 @@ export class Game {
                         }
                     }
                 }
+                return;
+            }
+            
+            // Пауза (ESC)
+            if (e.code === 'Escape') {
+                self.pauseGame();
+                return;
+            }
+            
+            // Перезарядка (только когда не Game Over)
+            if (e.code === 'KeyR') {
+                self.reloadWeapon();
             }
             
             // Стрельба (только когда не Game Over)
-            if (!self.isGameOver && (e.code === 'Digit1')) {
+            if (e.code === 'Digit1') {
                 self.shoot();
             }
         });
@@ -162,18 +200,40 @@ export class Game {
             self.keys[e.code] = false;
         });
         
+        // Движение мыши: слайдеры меню + поворот камеры
+        window.addEventListener('mousemove', (e) => {
+            self.handleMenuPointer('move', e);
+        });
+        
+        window.addEventListener('mouseup', () => {
+            self.handleMenuPointer('up', null);
+        });
+        
         this.canvas.addEventListener('click', () => {
-            if (!self.isPointerLocked && !self.isGameOver) {
+            // Не захватываем мышь сразу после клика по кнопке меню
+            if (Date.now() - self._menuActionTime < 400) return;
+            if (self.state === 'playing' && !self.isPointerLocked && !self.isGameOver) {
                 self.canvas.requestPointerLock();
             }
         });
         
         document.addEventListener('pointerlockchange', () => {
+            const wasLocked = self.isPointerLocked;
             self.isPointerLocked = document.pointerLockElement === self.canvas;
+            
+            // ESC снимает захват мыши — если событие клавиши не дошло,
+            // снимаем lock и автоматически открываем паузу
+            if (wasLocked && !self.isPointerLocked && self.state === 'playing' && !self.isGameOver) {
+                if (self._suppressLockPause) {
+                    self._suppressLockPause = false;
+                } else {
+                    self.pauseGame();
+                }
+            }
         });
         
         this.canvas.addEventListener('mousemove', (e) => {
-            if (self.isPointerLocked && !self.isGameOver) {
+            if (self.isPointerLocked && !self.isGameOver && self.state === 'playing') {
                 self.player.rotateCamera(e.movementX);
             }
         });
@@ -181,6 +241,13 @@ export class Game {
         this.canvas.addEventListener('mousedown', (e) => {
             if (!self.audioManager.isInitialized()) {
                 self.audioManager.init();
+                self.onAudioFirstInit();
+            }
+            
+            // Стартовый экран / пауза — работа с меню
+            if (self.state === 'menu' || self.state === 'paused') {
+                self.handleMenuPointer('down', e);
+                return;
             }
             
             if (e.button === 0) {
@@ -200,6 +267,251 @@ export class Game {
                 }
             }
         });
+        
+        // Тач-взаимодействие с меню (стартовый экран / пауза)
+        this.canvas.addEventListener('touchstart', (e) => {
+            if (self.state === 'menu' || self.state === 'paused') {
+                e.preventDefault();
+                const t = e.changedTouches[0];
+                self.handleMenuPointer('down', { clientX: t.clientX, clientY: t.clientY });
+                self.touchController.clearShootTrigger();
+            }
+        }, { passive: false });
+        
+        this.canvas.addEventListener('touchmove', (e) => {
+            if ((self.state === 'menu' || self.state === 'paused') && self.menu.drag > 0) {
+                e.preventDefault();
+                const t = e.changedTouches[0];
+                self.handleMenuPointer('move', { clientX: t.clientX, clientY: t.clientY });
+            }
+        }, { passive: false });
+        
+        this.canvas.addEventListener('touchend', () => {
+            self.handleMenuPointer('up', null);
+        });
+        
+        this.canvas.addEventListener('touchcancel', () => {
+            self.handleMenuPointer('up', null);
+        });
+    }
+    
+    /**
+     * Вызывается при первом инициализировании аудио
+     * (после первого жеста пользователя)
+     */
+    onAudioFirstInit() {
+        // На стартовом экране запускаем превью темы текущего уровня
+        if (this.state === 'menu') {
+            this.audioManager.startMusic(this.currentLevel);
+        }
+    }
+    
+    /**
+     * Запуск игры со стартового экрана
+     */
+    startGame() {
+        if (this.state !== 'menu') return;
+        this.state = 'playing';
+        this.audioManager.init();
+        this.audioManager.startMusic(this.currentLevel);
+        this._menuActionTime = Date.now();
+        console.log('▶️ Игра начата!');
+    }
+    
+    /**
+     * Пауза (ESC): замораживает мир и аудио
+     */
+    pauseGame() {
+        if (this.state !== 'playing' || this.isGameOver) return;
+        this.state = 'paused';
+        this.menu.focus = 0;
+        this.menu.hover = -1;
+        this.menu.drag = -1;
+        
+        if (document.pointerLockElement === this.canvas) {
+            this._suppressLockPause = true;
+            document.exitPointerLock();
+        }
+        
+        this.touchController.clearShootTrigger();
+        this.audioManager.suspend();
+        console.log('⏸️ Пауза');
+    }
+    
+    /**
+     * Возобновление игры из паузы
+     */
+    resumeGame() {
+        if (this.state !== 'paused') return;
+        this.state = 'playing';
+        this.menu.drag = -1;
+        this.touchController.clearShootTrigger();
+        this.audioManager.resume();
+        this._menuActionTime = Date.now();
+        console.log('▶️ Продолжаем!');
+    }
+    
+    /**
+     * Обработка клавиш в меню (стартовый экран / пауза)
+     * focus: 0 = кнопка, 1 = громкость эффектов, 2 = громкость музыки
+     */
+    handleMenuKey(e, isPaused) {
+        const step = e.shiftKey ? 0.1 : 0.05;
+        
+        // Подтверждение: кнопка «Продолжить / Начать»
+        if (e.code === 'Enter' || e.code === 'Space') {
+            e.preventDefault();
+            if (this.menu.focus === 0) {
+                this.activateMenuButton();
+            }
+            return;
+        }
+        
+        // ESC — выйти из паузы
+        if (e.code === 'Escape') {
+            if (isPaused) this.resumeGame();
+            return;
+        }
+        
+        // Tab — переключение фокуса
+        if (e.code === 'Tab') {
+            e.preventDefault();
+            this.menu.focus = (this.menu.focus + (e.shiftKey ? 2 : 1)) % 3;
+            return;
+        }
+        
+        // Стрелки — громкость слайдера под фокусом
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
+            e.preventDefault();
+            const dir = (e.code === 'ArrowLeft' || e.code === 'ArrowDown') ? -1 : 1;
+            if (this.menu.focus === 1) {
+                this.audioManager.setSfxVolume(this.audioManager.sfxVolume + dir * step);
+            } else if (this.menu.focus === 2) {
+                this.audioManager.setMusicVolume(this.audioManager.musicVolume + dir * step);
+            }
+        }
+    }
+    
+    /**
+     * Раскладка элементов меню (одна для стартового экрана и паузы)
+     */
+    getMenuLayout() {
+        const w = this.width;
+        const h = this.height;
+        const s = Math.min(1, (w - 24) / 680, (h - 24) / 520);
+        const panelW = 660 * s;
+        const panelH = 500 * s;
+        const px = (w - panelW) / 2;
+        const py = (h - panelH) / 2;
+        const padX = 32 * s;
+        const contentX = px + padX;
+        const contentW = panelW - padX * 2;
+        const labelW = 130 * s;
+        const pctW = 60 * s;
+        const sliderX = contentX + labelW;
+        const sliderW = Math.max(40 * s, contentW - labelW - pctW - 12 * s);
+        const sliderH = 10 * s;
+        
+        return {
+            s,
+            panel: { x: px, y: py, w: panelW, h: panelH },
+            titleY: py + 50 * s,
+            subtitleY: py + 80 * s,
+            labelX: contentX,
+            soundHeadingY: py + 120 * s,
+            sliders: [
+                { x: sliderX, y: py + 144 * s, w: sliderW, h: sliderH },
+                { x: sliderX, y: py + 192 * s, w: sliderW, h: sliderH }
+            ],
+            pctX: sliderX + sliderW + 10 * s,
+            controlsHeadingY: py + 246 * s,
+            hintY0: py + 276 * s,
+            hintStep: 26 * s,
+            hintCol2X: contentX + contentW / 2,
+            button: { x: contentX, y: py + 420 * s, w: contentW, h: 42 * s },
+            footerY: py + 486 * s
+        };
+    }
+    
+    /**
+     * Hit-test элементов меню: 0 = кнопка, 1 = эффекты, 2 = музыка, -1 = мимо
+     */
+    menuHitTest(mx, my) {
+        const L = this.getMenuLayout();
+        const padY = 12 * L.s;
+        
+        for (let i = 0; i < 2; i++) {
+            const sl = L.sliders[i];
+            if (mx >= sl.x - 6 * L.s && mx <= sl.x + sl.w + 6 * L.s &&
+                my >= sl.y - padY && my <= sl.y + sl.h + padY) {
+                return i + 1;
+            }
+        }
+        
+        const b = L.button;
+        if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+            return 0;
+        }
+        return -1;
+    }
+    
+    /**
+     * Обработка указателя (мышь/тач) в меню
+     */
+    handleMenuPointer(type, e) {
+        if (this.state !== 'menu' && this.state !== 'paused') return;
+        
+        if (type === 'up' || !e) {
+            this.menu.drag = -1;
+            return;
+        }
+        
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+        const mx = (e.clientX - rect.left) * (this.width / rect.width);
+        const my = (e.clientY - rect.top) * (this.height / rect.height);
+        
+        if (type === 'down') {
+            const hit = this.menuHitTest(mx, my);
+            if (hit === 1 || hit === 2) {
+                this.menu.drag = hit;
+                this.menu.focus = hit;
+                this.applySliderFromX(hit, mx);
+            } else if (hit === 0) {
+                this.activateMenuButton();
+            }
+        } else if (type === 'move') {
+            this.menu.hover = this.menuHitTest(mx, my);
+            if (this.menu.drag === 1 || this.menu.drag === 2) {
+                this.applySliderFromX(this.menu.drag, mx);
+            }
+        }
+    }
+    
+    /**
+     * Установка громкости по позиции указателя на слайдере
+     */
+    applySliderFromX(which, mx) {
+        const L = this.getMenuLayout();
+        const sl = L.sliders[which === 1 ? 0 : 1];
+        let t = (mx - sl.x) / sl.w;
+        t = Math.min(1, Math.max(0, t));
+        if (which === 1) {
+            this.audioManager.setSfxVolume(t);
+        } else {
+            this.audioManager.setMusicVolume(t);
+        }
+    }
+    
+    /**
+     * Активация кнопки меню («Начать» / «Продолжить»)
+     */
+    activateMenuButton() {
+        if (this.state === 'menu') {
+            this.startGame();
+        } else if (this.state === 'paused') {
+            this.resumeGame();
+        }
     }
     
     /**
@@ -427,6 +739,8 @@ export class Game {
      * Стрельба
      */
     shoot() {
+        if (this.state !== 'playing') return;
+        
         if (this.isGameOver || this.weapon.isShooting || this.weapon.isReloading || this.weapon.ammo <= 0) {
             if (this.weapon.ammo <= 0 && !this.weapon.isReloading) {
                 this.reloadWeapon();
@@ -719,12 +1033,17 @@ export class Game {
         this.isGameOver = false;
         this.gameOverTime = 0;
         this.gameOverIsWin = false;
+        this.state = 'playing';
         
         // Переспаиваем все объекты на карте
         this.spawnEntities();
         
+        // Музыка текущего уровня продолжает играть (без перезапуска, если уже играет)
+        this.audioManager.ensureMusicPlaying(this.currentLevel);
+        
         // Выходим из pointer lock
         if (document.pointerLockElement === this.canvas) {
+            this._suppressLockPause = true;
             document.exitPointerLock();
         }
         
@@ -735,6 +1054,7 @@ export class Game {
      * Перезарядка оружия
      */
     reloadWeapon() {
+        if (this.state !== 'playing') return;
         if (this.weapon.isReloading || this.weapon.ammo === this.weapon.maxAmmo) return;
         
         this.weapon.isReloading = true;
@@ -750,6 +1070,7 @@ export class Game {
      * Рестарт игры
      */
     restartGame() {
+        this.state = 'playing';
         this.player.reset();
         this.player.health = this.player.maxHealth;
         this.player.angle = 0;
@@ -789,6 +1110,7 @@ export class Game {
         this.isGameOver = true;
         this.gameOverTime = Date.now();
         this.gameOverIsWin = false;
+        this.state = 'gameover';
         
         // Остановка тряски камеры
         this.renderer.damageShake.active = false;
@@ -799,6 +1121,7 @@ export class Game {
         this.renderer.weaponShake.offsetY = 0;
         
         if (document.pointerLockElement === this.canvas) {
+            this._suppressLockPause = true;
             document.exitPointerLock();
         }
     }
@@ -810,6 +1133,7 @@ export class Game {
         this.isGameOver = true;
         this.gameOverTime = Date.now();
         this.gameOverIsWin = true;
+        this.state = 'gameover';
         
         // Остановка тряски камеры
         this.renderer.damageShake.active = false;
@@ -820,6 +1144,7 @@ export class Game {
         this.renderer.weaponShake.offsetY = 0;
         
         if (document.pointerLockElement === this.canvas) {
+            this._suppressLockPause = true;
             document.exitPointerLock();
         }
         
@@ -1022,10 +1347,17 @@ export class Game {
     update(deltaTime) {
         const clampedDeltaTime = Math.min(deltaTime, 100);
         
-        this.updateControllerData();
-        this.updateTouchController();
+        // Контроллеры: в игре и на Game Over (кнопка A — респаун),
+        // но не открыто, пока открыто меню (стартовый экран / пауза)
+        if (this.state !== 'menu' && this.state !== 'paused') {
+            this.updateControllerData();
+            this.updateTouchController();
+        }
         
         if (this.isGameOver) return;
+        
+        // Стартовый экран / пауза: игровой мир заморожен
+        if (this.state !== 'playing') return;
         
         const touchData = this.touchController.getControllerData();
         const effectiveController = touchData.connected ? touchData : this.controllerData;
@@ -1148,6 +1480,14 @@ export class Game {
                     enemy.isHit = false;
                 }
             }
+
+            // Вспышка выстрела врага (отдельный спрайт), мс — не зависит от FPS
+            if (enemy.shootFlashTime > 0) {
+                enemy.shootFlashTime -= clampedDeltaTime;
+                if (enemy.shootFlashTime <= 0) {
+                    enemy.shootFlashTime = 0;
+                }
+            }
             
             // Таймер стрельбы врага (используем deltaTime)
             enemy.shootTimer -= clampedDeltaTime / frameTime;
@@ -1181,6 +1521,7 @@ export class Game {
                         enemy.shootTimer = enemy.shootInterval;
                         enemy.isAiming = false;
                         enemy.aimingTimer = 0;
+                        enemy.shootFlashTime = 300;
                     } else {
                         this.audioManager.playEnemyShootSound();
                         this.player.health--;
@@ -1207,6 +1548,7 @@ export class Game {
                         enemy.shootTimer = enemy.shootInterval;
                         enemy.isAiming = false;
                         enemy.aimingTimer = 0;
+                        enemy.shootFlashTime = 300;
                     }
                 }
             } else {
@@ -1257,6 +1599,7 @@ export class Game {
         this.isGameOver = false;
         this.gameOverTime = 0;
         this.gameOverIsWin = false;
+        this.state = 'playing';
         
         // Сброс состояний
         this.coinsCollected = 0;
@@ -1285,11 +1628,15 @@ export class Game {
         
         // Выход из pointer lock если он активен
         if (document.pointerLockElement === this.canvas) {
+            this._suppressLockPause = true;
             document.exitPointerLock();
         }
         
         // Генерация нового уровня
         this.generateLevel();
+        
+        // Новая тематическая музыка для нового уровня
+        this.audioManager.startMusic(this.currentLevel);
         
         console.log(`➡️ Переход на уровень ${this.currentLevel}...`);
     }
@@ -1299,6 +1646,7 @@ export class Game {
      */
     restartGame() {
         this.currentLevel = 1;
+        this.state = 'playing';
         
         this.player.reset();
         this.player.health = this.player.maxHealth;
@@ -1329,6 +1677,9 @@ export class Game {
         this.touchController.reset();
         
         this.generateLevel();
+        
+        // Снова тема уровня 1
+        this.audioManager.startMusic(1);
         
         console.log('Игра перезапущена!');
     }
@@ -1370,6 +1721,18 @@ export class Game {
         
         // Отрисовка тач-контроллера (джойстики и кнопки поверх игры)
         this.touchController.render(this.ctx, this.width, this.height);
+        
+        // Меню: стартовый экран / пауза
+        if (this.state === 'menu' || this.state === 'paused') {
+            this.renderer.renderMenu(this.ctx, this.width, this.height,
+                this.state === 'menu' ? 'start' : 'pause', {
+                    sfxVolume: this.audioManager.sfxVolume,
+                    musicVolume: this.audioManager.musicVolume,
+                    focus: this.menu.focus,
+                    hover: this.menu.hover,
+                    layout: this.getMenuLayout()
+                });
+        }
     }
     
     /**

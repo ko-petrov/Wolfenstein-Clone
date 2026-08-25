@@ -370,19 +370,20 @@ export class TouchController {
     }
     
     drawJoystick(ctx, baseX, baseY, normX, normY, isRun) {
-        const shakeColor = isRun ? 'rgba(255, 150, 50, 0.25)' : 'rgba(255, 255, 255, 0.15)';
-        const knobColor = isRun ? 'rgba(255, 150, 50, 0.55)' : 'rgba(255, 255, 255, 0.4)';
-        
+        const baseColor = isRun ? 'rgba(120, 72, 24, 0.4)' : 'rgba(26, 24, 20, 0.5)';
+        const rimColor = isRun ? 'rgba(255, 150, 50, 0.85)' : 'rgba(146, 120, 62, 0.8)';
+        const knobColor = isRun ? 'rgba(255, 150, 50, 0.55)' : 'rgba(92, 107, 51, 0.65)';
+
         // Основа
         ctx.save();
         ctx.beginPath();
         ctx.arc(baseX, baseY, this.stickVisualRadius, 0, Math.PI * 2);
-        ctx.fillStyle = shakeColor;
+        ctx.fillStyle = baseColor;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = rimColor;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
-        
+
         // Кольцо бега
         if (isRun) {
             ctx.beginPath();
@@ -391,19 +392,25 @@ export class TouchController {
             ctx.lineWidth = 3;
             ctx.stroke();
         }
-        
+
         // Грибок
         const knobX = baseX + normX * this.stickMaxRadius;
         const knobY = baseY + normY * this.stickMaxRadius;
-        
+
         ctx.beginPath();
         ctx.arc(knobX, knobY, this.knobVisualRadius, 0, Math.PI * 2);
         ctx.fillStyle = knobColor;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = isRun ? 'rgba(255, 190, 120, 0.9)' : 'rgba(196, 168, 100, 0.85)';
+        ctx.lineWidth = 2.5;
         ctx.stroke();
-        
+
+        // Центральная метка
+        ctx.beginPath();
+        ctx.arc(knobX, knobY, 5, 0, Math.PI * 2);
+        ctx.fillStyle = isRun ? 'rgba(255, 220, 170, 0.7)' : 'rgba(232, 213, 163, 0.6)';
+        ctx.fill();
+
         ctx.restore();
     }
     
@@ -411,52 +418,61 @@ export class TouchController {
         ctx.save();
         ctx.beginPath();
         ctx.arc(x, y, this.stickVisualRadius, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.fillStyle = 'rgba(20, 18, 14, 0.35)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-        ctx.lineWidth = 1;
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = 'rgba(146, 120, 62, 0.45)';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
-        
+        ctx.setLineDash([]);
+
         // Подпись
         ctx.globalAlpha = 0.3;
-        ctx.fillStyle = '#fff';
+        ctx.fillStyle = '#e8d5a3';
         ctx.font = '11px Arial';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         // ctx.fillText(label, x, y);
-        
+
         ctx.restore();
     }
     
     drawReloadButton(ctx) {
         const btn = this.reloadButton;
         const isActive = this.bButton;
-        
+
         ctx.save();
-        
+
         // Основа
         ctx.beginPath();
         ctx.arc(btn.x, btn.y, btn.radius, 0, Math.PI * 2);
-        
+
         if (isActive) {
-            ctx.fillStyle = 'rgba(68, 136, 255, 0.5)';
-            ctx.strokeStyle = 'rgba(68, 136, 255, 0.9)';
+            ctx.fillStyle = 'rgba(201, 162, 74, 0.5)';
+            ctx.strokeStyle = 'rgba(230, 200, 120, 0.95)';
         } else {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillStyle = 'rgba(26, 24, 20, 0.5)';
+            ctx.strokeStyle = 'rgba(146, 120, 62, 0.8)';
         }
-        
+
         ctx.fill();
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.5;
         ctx.stroke();
-        
+
+        // Внутреннее кольцо
+        ctx.beginPath();
+        ctx.arc(btn.x, btn.y, btn.radius - 6, 0, Math.PI * 2);
+        ctx.strokeStyle = isActive ? 'rgba(255, 240, 200, 0.5)' : 'rgba(255, 240, 200, 0.15)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
         // Иконка R
-        ctx.fillStyle = isActive ? '#fff' : 'rgba(255,255,255,0.7)';
-        ctx.font = 'bold 22px Arial';
+        ctx.fillStyle = isActive ? '#fff' : 'rgba(232, 213, 163, 0.8)';
+        ctx.font = '18px "Press Start 2P", monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('R', btn.x, btn.y + 1);
-        
+
         ctx.restore();
     }
     

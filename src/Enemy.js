@@ -20,6 +20,7 @@ export class Enemy {
         this.aimingTimer = 90 + Math.floor(Math.random() * 60);
         this.aimingDelay = 90 + Math.floor(Math.random() * 60);
         this.isAiming = false;
+        this.shootFlashTime = 0; // вспышка выстрела, мс (не зависит от FPS)
         
         // Параметры ИИ
         this.enemyType = enemyType; // 'normal', 'coward', 'assault'

@@ -1,18 +1,102 @@
+import { MusicEngine } from './MusicEngine.js';
+
 /**
- * Класс для управления звуковыми эффектами
+ * Класс для управления звуком:
+ * - звуковые эффекты (шина sfxBus, отдельная громкость)
+ * - тематическая музыка (шина musicBus, отдельная громкость)
  */
 export class AudioManager {
     constructor() {
         this.audioContext = null;
+        this.sfxBus = null;   // GainNode — общая шина звуковых эффектов
+        this.musicBus = null; // GainNode — общая шина музыки
+        this.music = new MusicEngine();
+
+        // Громкости (0..1), с сохранением в localStorage
+        const storedSfx = parseFloat(localStorage.getItem('wcl_sfx_volume'));
+        const storedMusic = parseFloat(localStorage.getItem('wcl_music_volume'));
+        this.sfxVolume = Number.isFinite(storedSfx) ? Math.min(1, Math.max(0, storedSfx)) : 0.8;
+        this.musicVolume = Number.isFinite(storedMusic) ? Math.min(1, Math.max(0, storedMusic)) : 0.6;
     }
-    
+
     /**
      * Инициализация аудио контекста (должна вызываться после взаимодействия пользователя)
      */
     init() {
         if (!this.audioContext) {
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            // Шина звуковых эффектов
+            this.sfxBus = this.audioContext.createGain();
+            this.sfxBus.gain.value = this.sfxVolume;
+            this.sfxBus.connect(this.audioContext.destination);
+            // Шина тематической музыки
+            this.musicBus = this.audioContext.createGain();
+            this.musicBus.gain.value = this.musicVolume;
+            this.musicBus.connect(this.audioContext.destination);
+            // Привязываем движок музыки
+            this.music.attach(this.audioContext, this.musicBus);
         }
+        if (this.audioContext.state === 'suspended') {
+            this.audioContext.resume();
+        }
+    }
+
+    /**
+     * Громкость звуковых эффектов (0..1)
+     */
+    setSfxVolume(v) {
+        this.sfxVolume = Math.min(1, Math.max(0, v));
+        try {
+            localStorage.setItem('wcl_sfx_volume', String(this.sfxVolume));
+        } catch (e) { /* приватный режим и т.п. */ }
+        if (this.sfxBus) {
+            this.sfxBus.gain.setTargetAtTime(this.sfxVolume, this.audioContext.currentTime, 0.02);
+        }
+    }
+
+    /**
+     * Громкость музыки (0..1)
+     */
+    setMusicVolume(v) {
+        this.musicVolume = Math.min(1, Math.max(0, v));
+        try {
+            localStorage.setItem('wcl_music_volume', String(this.musicVolume));
+        } catch (e) { /* приватный режим и т.п. */ }
+        if (this.musicBus) {
+            this.musicBus.gain.setTargetAtTime(this.musicVolume, this.audioContext.currentTime, 0.02);
+        }
+    }
+
+    /**
+     * Приостановить всё аудио (контекст), например при паузе
+     */
+    suspend() {
+        if (this.audioContext && this.audioContext.state === 'running') {
+            this.audioContext.suspend();
+        }
+    }
+
+    /**
+     * Возобновить аудио после паузы
+     */
+    resume() {
+        if (this.audioContext && this.audioContext.state === 'suspended') {
+            this.audioContext.resume();
+        }
+    }
+
+    /**
+     * Запустить тему указанного уровня (перезапускает луп)
+     */
+    startMusic(level) {
+        this.music.play(level);
+    }
+
+    /**
+     * Гарантировать, что играет тема уровня (без перезапуска, если уже играет)
+     */
+    ensureMusicPlaying(level) {
+        this.music.ensurePlaying(level);
     }
     
     /**
@@ -30,7 +114,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         // Настройка звука выстрела (быстрый спад частоты)
         const now = this.audioContext.currentTime;
@@ -62,7 +146,7 @@ export class AudioManager {
         const gainNode1 = this.audioContext.createGain();
         
         oscillator1.connect(gainNode1);
-        gainNode1.connect(this.audioContext.destination);
+        gainNode1.connect(this.sfxBus);
         
         oscillator1.type = 'sawtooth';
         oscillator1.frequency.setValueAtTime(150, now);
@@ -79,7 +163,7 @@ export class AudioManager {
         const gainNode2 = this.audioContext.createGain();
         
         oscillator2.connect(gainNode2);
-        gainNode2.connect(this.audioContext.destination);
+        gainNode2.connect(this.sfxBus);
         
         oscillator2.type = 'square';
         oscillator2.frequency.setValueAtTime(100, now);
@@ -109,7 +193,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         oscillator.type = 'sawtooth';
         oscillator.frequency.setValueAtTime(400, now);
@@ -139,7 +223,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         oscillator.type = 'square';
         oscillator.frequency.setValueAtTime(200, now);
@@ -169,7 +253,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         oscillator.type = 'sine';
         oscillator.frequency.setValueAtTime(600, now);
@@ -197,7 +281,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         // Звук монеты: высокий тон с быстрым повышением частоты
         const now = this.audioContext.currentTime;
@@ -230,7 +314,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         oscillator.type = 'sine';
         // Плавное повышение частоты для "приятного" эффекта
@@ -264,7 +348,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         // Тип волны для звука шага
         oscillator.type = 'triangle';
@@ -300,7 +384,7 @@ export class AudioManager {
         const gainNode1 = this.audioContext.createGain();
         
         oscillator1.connect(gainNode1);
-        gainNode1.connect(this.audioContext.destination);
+        gainNode1.connect(this.sfxBus);
         
         oscillator1.type = 'square';
         oscillator1.frequency.setValueAtTime(400, now);
@@ -317,7 +401,7 @@ export class AudioManager {
         const gainNode2 = this.audioContext.createGain();
         
         oscillator2.connect(gainNode2);
-        gainNode2.connect(this.audioContext.destination);
+        gainNode2.connect(this.sfxBus);
         
         oscillator2.type = 'triangle';
         oscillator2.frequency.setValueAtTime(150, now + 0.03);
@@ -335,7 +419,7 @@ export class AudioManager {
      * Воспроизведение циклического звука во время перезарядки
      */
     playReloadLoopSound() {
-        if (!this.audioContext) return;
+        if (!this.audioContext || !this.sfxBus) return;
         
         const now = this.audioContext.currentTime;
         
@@ -344,7 +428,7 @@ export class AudioManager {
         const gainNode = this.audioContext.createGain();
         
         oscillator.connect(gainNode);
-        gainNode.connect(this.audioContext.destination);
+        gainNode.connect(this.sfxBus);
         
         oscillator.type = 'square';
         oscillator.frequency.setValueAtTime(600, now);
@@ -361,7 +445,7 @@ export class AudioManager {
      * Воспроизведение звука окончания перезарядки
      */
     playReloadEndSound() {
-        if (!this.audioContext) return;
+        if (!this.audioContext || !this.sfxBus) return;
         
         const now = this.audioContext.currentTime;
         
@@ -370,7 +454,7 @@ export class AudioManager {
         const gainNode1 = this.audioContext.createGain();
         
         oscillator1.connect(gainNode1);
-        gainNode1.connect(this.audioContext.destination);
+        gainNode1.connect(this.sfxBus);
         
         oscillator1.type = 'square';
         oscillator1.frequency.setValueAtTime(800, now);
@@ -387,7 +471,7 @@ export class AudioManager {
         const gainNode2 = this.audioContext.createGain();
         
         oscillator2.connect(gainNode2);
-        gainNode2.connect(this.audioContext.destination);
+        gainNode2.connect(this.sfxBus);
         
         oscillator2.type = 'sawtooth';
         oscillator2.frequency.setValueAtTime(300, now + 0.05);
