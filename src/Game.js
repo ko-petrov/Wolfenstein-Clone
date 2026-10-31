@@ -333,6 +333,10 @@ export class Game {
         if (this.state !== 'menu') return;
         this.audioManager.init();
         this._menuActionTime = Date.now();
+        if (this.isPointerLocked) {
+            this.completePointerLockEntry();
+            return;
+        }
         this.requestPointerLockAndPlay();
     }
     

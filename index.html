@@ -164,27 +164,47 @@
             
             const btn = document.getElementById('fullscreenBtn');
             const canvas = document.getElementById('gameCanvas');
-            let fullscreenRequested = false;
+            const fullscreenTarget = document.documentElement;
             
-            // Показываем кнопку
-            btn.style.display = 'block';
+            function requestGamePointerLock() {
+                const game = window.game;
+                if (game?.state === 'paused' || game?.isGameOver) return;
+                if (document.pointerLockElement === canvas || typeof canvas.requestPointerLock !== 'function') return;
+
+                try {
+                    const request = canvas.requestPointerLock();
+                    if (request && typeof request.catch === 'function') {
+                        request.catch(err => console.warn('Не удалось захватить курсор:', err));
+                    }
+                } catch (err) {
+                    console.warn('Не удалось захватить курсор:', err);
+                }
+            }
+
+            function handleFullscreenChange() {
+                const isFullscreen = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+                document.body.classList.toggle('fullscreen', isFullscreen);
+                btn.style.display = isFullscreen ? 'none' : 'block';
+                if (!isFullscreen) btn.textContent = '⛶ Полный экран';
+
+                if (document.fullscreenElement && !document.pointerLockElement && window.game?.state !== 'paused') {
+                    requestGamePointerLock();
+                }
+            }
             
             // Войти в полноэкранный режим
             function enterFullscreen() {
-                if (fullscreenRequested) return;
-                fullscreenRequested = true;
-                
-                // Для iOS Safari — используем webkitRequestFullscreen на document.documentElement
+                if (document.fullscreenElement || document.webkitFullscreenElement) return;
+
+                // Pointer Lock не сжигает User Activation, поэтому запрашиваем его первым.
+                requestGamePointerLock();
                 if (isIOS) {
-                    document.documentElement.webkitRequestFullscreen?.();
-                } else if (document.documentElement.requestFullscreen) {
-                    document.documentElement.requestFullscreen().catch(() => {
-                        fullscreenRequested = false;
+                    fullscreenTarget.webkitRequestFullscreen?.();
+                } else if (fullscreenTarget.requestFullscreen) {
+                    fullscreenTarget.requestFullscreen().catch(err => {
+                        console.warn('Не удалось войти в полноэкранный режим:', err);
                     });
                 }
-                
-                document.body.classList.add('fullscreen');
-                btn.style.display = 'none';
                 
                 // Обновляем размер canvas после перехода
                 setTimeout(() => {
@@ -194,18 +214,12 @@
                 }, 100);
             }
             
-            // Выйти из полноэкранного режима
-            function exitFullscreenHandler() {
-                fullscreenRequested = false;
-                document.body.classList.remove('fullscreen');
-                btn.style.display = 'block';
-                btn.textContent = '⛶ Полный экран';
-            }
-            
-            // Слушаем изменения полноэкранного режима
-            document.addEventListener('fullscreenchange', () => {
-                if (!document.fullscreenElement) exitFullscreenHandler();
+            document.addEventListener('fullscreenchange', handleFullscreenChange);
+            document.addEventListener('fullscreenerror', (event) => {
+                console.warn('Ошибка полноэкранного режима:', event);
             });
+            document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+            handleFullscreenChange();
             
             // Кнопка — вход в полноэкранный режим по tap
             btn.addEventListener('touchstart', (e) => {
@@ -218,11 +232,6 @@
                 e.preventDefault();
                 e.stopPropagation();
                 enterFullscreen();
-            });
-            
-            // При потере fullscreen (кнопка Esc на Android и т.д.)
-            document.addEventListener('webkitfullscreenchange', () => {
-                if (!document.webkitFullscreenElement) exitFullscreenHandler();
             });
             
         })();

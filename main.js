@@ -15,6 +15,7 @@ function init() {
     
     // Создаём экземпляр игры
     const game = new Game(canvas);
+    window.game = game;
     
     // Запускаем игру
     game.start();
