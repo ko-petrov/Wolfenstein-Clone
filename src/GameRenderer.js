@@ -3,6 +3,50 @@
  */
 const ENEMY_SPRITE_W = 64;
 const ENEMY_SPRITE_H = 128;
+const WALL_TEXTURE_SIZE = 64;
+
+const LEVEL_VISUAL_THEMES = [
+    {
+        ceiling: '#484137', floor: '#2b251d', fog: [61, 56, 47], minimap: '#a58f68',
+        wall: { style: 'brick', base: '#948566', mortar: '#5a5141', dark: '#73674f', light: '#b3a17b', accent: '#63452c' }
+    },
+    {
+        ceiling: '#303b35', floor: '#1d2723', fog: [38, 53, 46], minimap: '#658273',
+        wall: { style: 'panels', base: '#52665a', mortar: '#26362f', dark: '#3c5045', light: '#738779', accent: '#9a8a52' }
+    },
+    {
+        ceiling: '#29332f', floor: '#19221e', fog: [31, 42, 39], minimap: '#66766a',
+        wall: { style: 'dungeon', base: '#59645b', mortar: '#303a34', dark: '#3e4c43', light: '#7b8678', accent: '#526b3c' }
+    },
+    {
+        ceiling: '#342f2d', floor: '#211c1b', fog: [46, 40, 38], minimap: '#806c62',
+        wall: { style: 'prison', base: '#75645b', mortar: '#393230', dark: '#51453f', light: '#958075', accent: '#363a3b' }
+    },
+    {
+        ceiling: '#3d3027', floor: '#251b15', fog: [53, 40, 31], minimap: '#8a6c50',
+        wall: { style: 'rock', base: '#765a43', mortar: '#3f3026', dark: '#503c2e', light: '#997759', accent: '#30241d' }
+    },
+    {
+        ceiling: '#343a3d', floor: '#202629', fog: [43, 50, 54], minimap: '#74858d',
+        wall: { style: 'metal', base: '#68777d', mortar: '#323b40', dark: '#48565c', light: '#94a1a4', accent: '#c39b45' }
+    },
+    {
+        ceiling: '#402c26', floor: '#291814', fog: [62, 38, 29], minimap: '#9a5d43',
+        wall: { style: 'furnace', base: '#815445', mortar: '#3e2924', dark: '#59382f', light: '#a87155', accent: '#f29a38' }
+    },
+    {
+        ceiling: '#41413c', floor: '#292a26', fog: [52, 53, 49], minimap: '#85857a',
+        wall: { style: 'concrete', base: '#85857a', mortar: '#4b4d47', dark: '#62645d', light: '#a5a598', accent: '#c6a43d' }
+    },
+    {
+        ceiling: '#454038', floor: '#2b251e', fog: [57, 51, 43], minimap: '#97836a',
+        wall: { style: 'damaged', base: '#96816a', mortar: '#51483d', dark: '#6c5b4b', light: '#b39c7e', accent: '#3b352e' }
+    },
+    {
+        ceiling: '#2d252a', floor: '#1c151a', fog: [40, 30, 37], minimap: '#725361',
+        wall: { style: 'final', base: '#594850', mortar: '#2a2228', dark: '#3c3139', light: '#75616a', accent: '#b58a45' }
+    }
+];
 
 export class GameRenderer {
     constructor(canvas, width, height) {
@@ -108,6 +152,274 @@ export class GameRenderer {
         this.weaponShake.maxOffset = 0;
     }
     
+    getLevelVisualTheme(level) {
+        const normalizedLevel = Math.max(1, Math.floor(level) || 1);
+        const index = (normalizedLevel - 1) % LEVEL_VISUAL_THEMES.length;
+        return LEVEL_VISUAL_THEMES[index];
+    }
+
+    getWallTexture(level) {
+        if (!this._wallTextureCache) this._wallTextureCache = new Map();
+        const theme = this.getLevelVisualTheme(level);
+        const cacheKey = LEVEL_VISUAL_THEMES.indexOf(theme);
+        if (!this._wallTextureCache.has(cacheKey)) {
+            this._wallTextureCache.set(cacheKey, this.buildWallTexture(theme, cacheKey + 1));
+        }
+        return this._wallTextureCache.get(cacheKey);
+    }
+
+    buildWallTexture(theme, level) {
+        const p = theme.wall;
+        const canvas = document.createElement('canvas');
+        canvas.width = WALL_TEXTURE_SIZE;
+        canvas.height = WALL_TEXTURE_SIZE;
+        const g = canvas.getContext('2d');
+        g.imageSmoothingEnabled = false;
+
+        let seed = (level * 2654435761) >>> 0;
+        const random = () => {
+            seed = (seed + 0x6D2B79F5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        const R = (x, y, w, h, color) => {
+            g.fillStyle = color;
+            g.fillRect(x, y, w, h);
+        };
+        const rivet = (x, y) => {
+            R(x, y, 2, 2, p.mortar);
+            R(x, y, 1, 1, p.light);
+        };
+        const drawBrick = (rowHeight = 8, brickWidth = 16) => {
+            for (let y = 0, row = 0; y < WALL_TEXTURE_SIZE; y += rowHeight, row++) {
+                R(0, y, WALL_TEXTURE_SIZE, 1, p.mortar);
+                const offset = (row % 2) * brickWidth / 2;
+                for (let x = -offset; x < WALL_TEXTURE_SIZE; x += brickWidth) {
+                    R(x, y, 1, rowHeight, p.mortar);
+                    if (x + 2 >= 0 && x + 2 < WALL_TEXTURE_SIZE) {
+                        R(x + 2, y + 2, Math.min(brickWidth - 4, WALL_TEXTURE_SIZE - x - 2), 1, p.light);
+                    }
+                }
+            }
+        };
+        const strokePath = (points, color, width = 1) => {
+            g.strokeStyle = color;
+            g.lineWidth = width;
+            g.beginPath();
+            g.moveTo(points[0][0], points[0][1]);
+            for (let i = 1; i < points.length; i++) g.lineTo(points[i][0], points[i][1]);
+            g.stroke();
+        };
+
+        R(0, 0, WALL_TEXTURE_SIZE, WALL_TEXTURE_SIZE, p.base);
+        for (let i = 0; i < 220; i++) {
+            const size = random() < 0.8 ? 1 : 2;
+            R(
+                Math.floor(random() * WALL_TEXTURE_SIZE),
+                Math.floor(random() * WALL_TEXTURE_SIZE),
+                size, size, random() < 0.5 ? p.dark : p.light
+            );
+        }
+
+        switch (p.style) {
+            case 'brick': {
+                drawBrick();
+                R(0, 49, 64, 15, p.accent);
+                R(0, 49, 64, 2, p.mortar);
+                R(0, 61, 64, 2, p.dark);
+                for (let x = 0; x < 64; x += 8) {
+                    R(x, 51, 1, 10, p.dark);
+                    R(x + 2, 52, 1, 8, p.light);
+                }
+                for (let x = 4; x < 64; x += 16) rivet(x, 54);
+                break;
+            }
+            case 'panels': {
+                for (let y = 0; y < 64; y += 16) {
+                    for (let x = 0; x < 64; x += 16) {
+                        R(x, y, 16, 1, p.mortar);
+                        R(x, y, 1, 16, p.mortar);
+                        R(x + 2, y + 2, 12, 1, p.light);
+                        R(x + 2, y + 14, 12, 1, p.dark);
+                    }
+                }
+                R(0, 28, 64, 6, p.mortar);
+                R(0, 29, 64, 3, p.dark);
+                R(0, 29, 64, 1, p.light);
+                for (let x = 4; x < 64; x += 16) rivet(x, 30);
+                R(8, 40, 8, 2, p.accent);
+                R(42, 8, 10, 2, p.accent);
+                break;
+            }
+            case 'dungeon': {
+                for (let y = 0, row = 0; y < 64; y += 12, row++) {
+                    R(0, y, 64, 2, p.mortar);
+                    const offset = row % 2 ? 10 : 0;
+                    for (let x = -offset; x < 64; x += 20) {
+                        R(x, y, 2, 12, p.mortar);
+                        R(x + 3, y + 3, 13, 1, p.light);
+                    }
+                }
+                for (let i = 0; i < 48; i++) {
+                    const x = Math.floor(random() * 62);
+                    const y = Math.floor(random() * 6) * 12;
+                    R(x, y, 1 + Math.floor(random() * 3), 1 + Math.floor(random() * 2), p.accent);
+                }
+                R(13, 15, 1, 17, p.dark);
+                R(46, 39, 2, 20, p.dark);
+                R(47, 39, 1, 12, p.light);
+                break;
+            }
+            case 'prison': {
+                drawBrick();
+                R(6, 0, 5, 64, p.accent);
+                R(39, 0, 5, 64, p.accent);
+                R(7, 0, 1, 64, p.light);
+                R(40, 0, 1, 64, p.light);
+                for (let y = 4; y < 64; y += 12) {
+                    rivet(8, y);
+                    rivet(41, y);
+                }
+                break;
+            }
+            case 'rock': {
+                for (let i = 0; i < 24; i++) {
+                    const x = Math.floor(random() * 60);
+                    const y = Math.floor(random() * 60);
+                    const w = 6 + Math.floor(random() * 13);
+                    const h = 5 + Math.floor(random() * 10);
+                    g.fillStyle = random() < 0.5 ? p.dark : p.base;
+                    g.beginPath();
+                    g.moveTo(x + 2, y);
+                    g.lineTo(x + w - 2, y + 1);
+                    g.lineTo(x + w, y + 3);
+                    g.lineTo(x + w - 2, y + h);
+                    g.lineTo(x + 2, y + h - 1);
+                    g.lineTo(x, y + h - 3);
+                    g.closePath();
+                    g.fill();
+                    R(x + 3, y + 2, Math.max(2, w - 7), 1, p.light);
+                }
+                strokePath([[7, 0], [10, 9], [7, 17], [12, 25], [10, 34]], p.accent, 2);
+                strokePath([[50, 31], [45, 38], [49, 45], [43, 54], [45, 64]], p.accent, 2);
+                break;
+            }
+            case 'metal': {
+                for (let y = 0; y < 64; y += 32) {
+                    for (let x = 0; x < 64; x += 32) {
+                        R(x, y, 32, 2, p.mortar);
+                        R(x, y, 2, 32, p.mortar);
+                        R(x + 3, y + 3, 26, 1, p.light);
+                        R(x + 3, y + 29, 26, 1, p.dark);
+                        rivet(x + 5, y + 5);
+                        rivet(x + 25, y + 5);
+                        rivet(x + 5, y + 25);
+                        rivet(x + 25, y + 25);
+                    }
+                }
+                R(17, 19, 30, 18, p.mortar);
+                for (let y = 22; y < 35; y += 4) {
+                    R(20, y, 24, 2, p.dark);
+                    R(20, y, 24, 1, p.light);
+                }
+                R(0, 52, 64, 6, p.mortar);
+                for (let x = -8; x < 64; x += 16) {
+                    g.fillStyle = p.accent;
+                    g.beginPath();
+                    g.moveTo(x, 58);
+                    g.lineTo(x + 7, 58);
+                    g.lineTo(x + 15, 52);
+                    g.lineTo(x + 8, 52);
+                    g.closePath();
+                    g.fill();
+                }
+                break;
+            }
+            case 'furnace': {
+                drawBrick();
+                R(0, 28, 64, 5, p.mortar);
+                R(0, 29, 64, 1, p.light);
+                for (let x = 4; x < 64; x += 12) rivet(x, 30);
+                const cracks = [
+                    [[13, 2], [15, 9], [12, 16], [16, 23], [14, 28]],
+                    [[51, 34], [47, 40], [50, 46], [45, 53], [46, 63]],
+                    [[25, 43], [29, 47], [27, 54], [31, 60]]
+                ];
+                for (const points of cracks) {
+                    strokePath(points, p.accent, 3);
+                    strokePath(points, '#ffd36a', 1);
+                }
+                break;
+            }
+            case 'concrete': {
+                R(0, 30, 64, 2, p.mortar);
+                R(31, 0, 2, 64, p.mortar);
+                R(0, 32, 64, 1, p.light);
+                R(33, 0, 1, 52, p.light);
+                for (const x of [8, 48]) {
+                    for (const y of [8, 22, 40]) rivet(x, y);
+                }
+                strokePath([[18, 0], [20, 8], [17, 15], [21, 23]], p.dark, 1);
+                R(0, 52, 64, 12, p.mortar);
+                for (let x = -12; x < 64; x += 16) {
+                    g.fillStyle = p.accent;
+                    g.beginPath();
+                    g.moveTo(x, 64);
+                    g.lineTo(x + 7, 64);
+                    g.lineTo(x + 19, 52);
+                    g.lineTo(x + 12, 52);
+                    g.closePath();
+                    g.fill();
+                }
+                break;
+            }
+            case 'damaged': {
+                drawBrick();
+                for (let i = 0; i < 9; i++) {
+                    const x = 4 + Math.floor(random() * 56);
+                    const y = 4 + Math.floor(random() * 56);
+                    R(x - 1, y - 1, 5, 5, p.dark);
+                    R(x, y, 3, 3, p.accent);
+                    R(x + 1, y + 1, 1, 1, '#171512');
+                    R(x - 2, y - 2, 2, 1, p.light);
+                }
+                strokePath([[33, 0], [30, 9], [35, 16], [29, 25], [32, 34]], p.accent, 2);
+                strokePath([[55, 43], [49, 47], [52, 54], [46, 64]], p.accent, 2);
+                break;
+            }
+            case 'final': {
+                drawBrick(16, 32);
+                R(21, 5, 22, 37, p.mortar);
+                R(23, 6, 18, 34, '#762f38');
+                R(23, 6, 2, 34, p.accent);
+                R(39, 6, 2, 34, p.accent);
+                R(23, 6, 18, 2, p.accent);
+                g.fillStyle = p.accent;
+                g.beginPath();
+                g.moveTo(32, 13);
+                g.lineTo(38, 20);
+                g.lineTo(32, 29);
+                g.lineTo(26, 20);
+                g.closePath();
+                g.fill();
+                g.fillStyle = '#762f38';
+                g.beginPath();
+                g.moveTo(32, 17);
+                g.lineTo(35, 20);
+                g.lineTo(32, 25);
+                g.lineTo(29, 20);
+                g.closePath();
+                g.fill();
+                R(23, 40, 9, 2, p.accent);
+                R(32, 40, 9, 2, p.accent);
+                break;
+            }
+        }
+
+        return canvas;
+    }
+
     setBobbing(bobbing) {
         this.bobbing = bobbing;
     }
@@ -223,25 +535,27 @@ export class GameRenderer {
         // console.log(`📷 Camera Shake X: ${cameraBobX.toFixed(2)}, Y: ${cameraBobY.toFixed(2)}`);
 
         // 1. Очистка и отрисовка пола/потолка
+        const visualTheme = this.getLevelVisualTheme(currentLevel);
         const horizonY = height / 2 + cameraBobY;
-        ctx.fillStyle = '#3d382f';
+        ctx.fillStyle = visualTheme.ceiling;
         ctx.fillRect(0, 0, width, horizonY);
-        ctx.fillStyle = '#241e15';
+        ctx.fillStyle = visualTheme.floor;
         ctx.fillRect(0, horizonY, width, height - horizonY);
 
         // 2. Raycasting
-        const zBuffer = this.renderWalls(ctx, width, height, horizonY, player, map, TILE_SIZE, cameraBobX);
+        const zBuffer = this.renderWalls(ctx, width, height, horizonY, player, map, TILE_SIZE, cameraBobX, currentLevel);
 
         // 3. Глобальный слой тумана
+        const fogRgb = visualTheme.fog.join(', ');
         const fogGradient = ctx.createLinearGradient(0, 0, 0, height);
-        fogGradient.addColorStop(0, 'rgba(61, 56, 47, 0.3)');
-        fogGradient.addColorStop(0.5, 'rgba(61, 56, 47, 0.7)');
-        fogGradient.addColorStop(1, 'rgba(61, 56, 47, 0.3)');
+        fogGradient.addColorStop(0, `rgba(${fogRgb}, 0.3)`);
+        fogGradient.addColorStop(0.5, `rgba(${fogRgb}, 0.7)`);
+        fogGradient.addColorStop(1, `rgba(${fogRgb}, 0.3)`);
         ctx.fillStyle = fogGradient;
         ctx.fillRect(0, 0, width, height);
 
         // 4. Миникарта
-        this.renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT);
+        this.renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel);
 
         // 5. Враги
         this.renderEnemies(ctx, zBuffer, horizonY, cameraBobX, player, enemies);
@@ -287,10 +601,15 @@ export class GameRenderer {
         return zBuffer;
     }
     
-    renderWalls(ctx, width, height, horizonY, player, map, TILE_SIZE, cameraBobX = 0) {
+    renderWalls(ctx, width, height, horizonY, player, map, TILE_SIZE, cameraBobX = 0, currentLevel = 1) {
         const numRays = width;
         const rayStep = player.fov / numRays;
         const zBuffer = new Array(numRays).fill(0);
+        const wallTexture = this.getWallTexture(currentLevel);
+        const fogRgb = this.getLevelVisualTheme(currentLevel).fog.join(', ');
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
 
         // По одному лучу на каждый пиксель экрана — без пропусков (нет gap-артефактов)
         // Индекс луча смещён на cameraBobX: rayIndex = screenX - cameraBobX
@@ -359,34 +678,45 @@ export class GameRenderer {
             zBuffer[screenX] = perpWallDist;
 
             const lineHeight = height / perpWallDist;
+            const drawStart = horizonY - lineHeight / 2;
+
+            let wallX;
+            if (side === 0) {
+                wallX = player.y / TILE_SIZE + perpWallDist * rayDirY;
+            } else {
+                wallX = player.x / TILE_SIZE + perpWallDist * rayDirX;
+            }
+            wallX -= Math.floor(wallX);
+
+            let textureX = Math.floor(wallX * WALL_TEXTURE_SIZE);
+            if ((side === 0 && rayDirX > 0) || (side === 1 && rayDirY < 0)) {
+                textureX = WALL_TEXTURE_SIZE - textureX - 1;
+            }
+
+            ctx.drawImage(
+                wallTexture,
+                textureX, 0, 1, WALL_TEXTURE_SIZE,
+                screenX, drawStart, 1, lineHeight
+            );
+
+            if (side === 1) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+                ctx.fillRect(screenX, drawStart, 1, lineHeight);
+            }
 
             const minDistance = 0.3;
             const maxDistance = 5;
             let fogFactor = (perpWallDist - minDistance) / (maxDistance - minDistance);
             fogFactor = Math.max(0, Math.min(1, fogFactor));
-
-            const colorX = { r: 245, g: 245, b: 220 };
-            const colorY = { r: 225, g: 225, b: 200 };
-
-            const baseColor = side === 0 ? colorX : colorY;
-            const fogColor = { r: 61, g: 56, b: 47 };
-
-            const r = Math.floor(baseColor.r * (1 - fogFactor) + fogColor.r * fogFactor);
-            const g = Math.floor(baseColor.g * (1 - fogFactor) + fogColor.g * fogFactor);
-            const b = Math.floor(baseColor.b * (1 - fogFactor) + fogColor.b * fogFactor);
-
-            ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
-
-            ctx.beginPath();
-            ctx.moveTo(screenX, horizonY - lineHeight / 2);
-            ctx.lineTo(screenX, horizonY + lineHeight / 2);
-            ctx.stroke();
+            ctx.fillStyle = `rgba(${fogRgb}, ${fogFactor})`;
+            ctx.fillRect(screenX, drawStart, 1, lineHeight);
         }
 
+        ctx.restore();
         return zBuffer;
     }
     
-    renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT) {
+    renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel = 1) {
         const aspectRatio = width > height ? width / height : height / width;
         const divisor = aspectRatio >= 2 ? 3 : 4;
         const minimapSize = width > height ? height / divisor : width / divisor;
@@ -399,7 +729,7 @@ export class GameRenderer {
 
         this.drawPanel(ctx, startX, startY, minimapSize, minimapSize);
 
-        ctx.fillStyle = '#8f8570';
+        ctx.fillStyle = this.getLevelVisualTheme(currentLevel).minimap;
         for (let y = 0; y < MAP_HEIGHT; y++) {
             for (let x = 0; x < MAP_WIDTH; x++) {
                 if (map[y][x] === 1) {
@@ -1589,12 +1919,13 @@ export class GameRenderer {
     /**
      * Отрисовка меню: громкость эффектов и музыки, подсказки по управлению,
      * кнопка «Начать» / «Продолжить»
-     * @param {string} kind - 'start' (стартовый экран) или 'pause' (пауза)
-     * @param {Object} data - { sfxVolume, musicVolume, focus, hover, layout }
+     * @param {string} kind - 'start', 'pause' или 'resuming'
+     * @param {Object} data - { sfxVolume, musicVolume, focus, hover, resumeError, layout }
      */
     renderMenu(ctx, width, height, kind, data) {
         const L = data.layout;
         const s = L.s;
+        const isResuming = kind === 'resuming';
 
         // Тёмный фон поверх игрового мира
         ctx.fillStyle = 'rgba(8, 6, 4, 0.88)';
@@ -1623,7 +1954,7 @@ export class GameRenderer {
         } else {
             ctx.fillStyle = '#ffd257';
             ctx.font = this.hudFont(Math.max(10, 24 * s));
-            ctx.fillText('ПАУЗА', width / 2, L.titleY);
+            ctx.fillText(isResuming ? 'ВОЗВРАТ В ИГРУ...' : 'ПАУЗА', width / 2, L.titleY);
         }
         ctx.restore();
 
@@ -1670,8 +2001,8 @@ export class GameRenderer {
 
         // Кнопка «Начать / Продолжить»
         const b = L.button;
-        const isFocus = data.focus === 0;
-        const isHover = data.hover === 0;
+        const isFocus = !isResuming && data.focus === 0;
+        const isHover = !isResuming && data.hover === 0;
 
         ctx.save();
         this.roundedRectPath(ctx, b.x, b.y, b.w, b.h, 4 * s);
@@ -1684,21 +2015,30 @@ export class GameRenderer {
         ctx.strokeStyle = `rgba(255, 210, 87, ${pulse.toFixed(2)})`;
         ctx.stroke();
 
+        const buttonText = kind === 'start' ? 'НАЧАТЬ ИГРУ (ENTER)' :
+            isResuming ? 'ВОЗВРАТ В ИГРУ...' : 'ПРОДОЛЖИТЬ (ПРОБЕЛ / КЛИК)';
         ctx.fillStyle = '#ffd257';
         ctx.font = this.hudFont(Math.max(8, 12 * s));
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(kind === 'start' ? 'НАЧАТЬ ИГРУ (ENTER)' : 'ПРОДОЛЖИТЬ (ESC)',
-            b.x + b.w / 2, b.y + b.h / 2 + 1);
+        ctx.fillText(buttonText, b.x + b.w / 2, b.y + b.h / 2 + 1);
         ctx.restore();
 
-        // Подсказка по навигации
+        // Подсказка по навигации и повторном захвате курсора
+        let footerText = 'TAB — ВЫБОР    СТРЕЛКИ — ГРОМКОСТЬ    ENTER — ОК';
+        if (isResuming) {
+            footerText = 'ПОДОЖДИТЕ: ЗАХВАТ КУРСОРА...';
+        } else if (kind === 'pause' && data.resumeError) {
+            footerText = 'КЛИКНИТЕ ЕЩЕ РАЗ ДЛЯ ВОЗВРАТА';
+        } else if (kind === 'pause') {
+            footerText = 'ПРОБЕЛ / ENTER / E / КЛИК — ПРОДОЛЖИТЬ';
+        }
         ctx.save();
-        ctx.fillStyle = '#8a7c58';
+        ctx.fillStyle = kind === 'pause' && data.resumeError ? '#ffd257' : '#8a7c58';
         ctx.font = this.hudFont(Math.max(6, 8 * s));
         ctx.textAlign = 'center';
         ctx.textBaseline = 'alphabetic';
-        ctx.fillText('TAB — ВЫБОР    СТРЕЛКИ — ГРОМКОСТЬ    ENTER — ОК', width / 2, L.footerY);
+        ctx.fillText(footerText, width / 2, L.footerY);
         ctx.restore();
     }
 

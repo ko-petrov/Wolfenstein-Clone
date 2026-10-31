@@ -15,6 +15,7 @@ const MAP_WIDTH = 40;
 const MAP_HEIGHT = 40;
 const GAME_OVER_DELAY = 2000;
 const MAX_LEVEL = 10;
+const ESCAPE_COOLDOWN_MS = 1500;
 
 export class Game {
     constructor(canvas) {
@@ -36,7 +37,7 @@ export class Game {
         this.coinsCollected = 0;
         this.enemiesKilled = 0;
 
-        // Машинная состояний: 'menu' (стартовый экран) | 'playing' | 'paused' | 'gameover'
+        // Машинная состояний: 'menu' | 'playing' | 'paused' | 'resuming' | 'gameover'
         this.state = 'menu';
 
         // Состояние меню (стартовый экран и пауза):
@@ -47,8 +48,12 @@ export class Game {
             drag: -1
         };
 
-        // Подавить авто-паузу при программном снятии pointer lock
-        this._suppressLockPause = false;
+        // Запрос Pointer Lock ожидает подтверждения браузера
+        this._pointerLockPending = false;
+        this.isProgrammaticUnlock = false;
+        this.lastEscapeUnlockTime = 0;
+        this.resumeTimeout = null;
+        this.resumeError = false;
 
         // Момент последнего действия в меню — короткий интервал после него
         // клик не захватывает мышь (например, клик по кнопке «Начать»)
@@ -143,6 +148,7 @@ export class Game {
         
         window.addEventListener('keydown', (e) => {
             self.keys[e.code] = true;
+            if (e.code === 'Escape' && e.repeat) return;
             
             // Инициализация аудио при первом нажатии
             if (!self.audioManager.isInitialized()) {
@@ -162,6 +168,12 @@ export class Game {
                 return;
             }
             
+            // Во время ожидания захвата повторные действия заблокированы
+            if (self.state === 'resuming') {
+                e.preventDefault();
+                return;
+            }
+
             // Респаун/рестарт/переход (только когда Game Over)
             if (self.isGameOver) {
                 const timeSinceDeath = Date.now() - self.gameOverTime;
@@ -210,26 +222,34 @@ export class Game {
         });
         
         this.canvas.addEventListener('click', () => {
-            // Не захватываем мышь сразу после клика по кнопке меню
+            // Не обрабатываем click, следующий за действием в меню
             if (Date.now() - self._menuActionTime < 400) return;
             if (self.state === 'playing' && !self.isPointerLocked && !self.isGameOver) {
-                self.canvas.requestPointerLock();
+                self.pauseGame();
             }
         });
         
         document.addEventListener('pointerlockchange', () => {
-            const wasLocked = self.isPointerLocked;
             self.isPointerLocked = document.pointerLockElement === self.canvas;
-            
-            // ESC снимает захват мыши — если событие клавиши не дошло,
-            // снимаем lock и автоматически открываем паузу
-            if (wasLocked && !self.isPointerLocked && self.state === 'playing' && !self.isGameOver) {
-                if (self._suppressLockPause) {
-                    self._suppressLockPause = false;
-                } else {
-                    self.pauseGame();
+
+            if (self.isPointerLocked) {
+                if (self._pointerLockPending || self.state === 'resuming') {
+                    self.completePointerLockEntry();
                 }
+                return;
             }
+
+            const wasProgrammaticUnlock = self.isProgrammaticUnlock;
+            self.isProgrammaticUnlock = false;
+            self.lastEscapeUnlockTime = wasProgrammaticUnlock ? 0 : performance.now();
+            self._pointerLockPending = false;
+
+            // Системный ESC может снять захват без keydown
+            if (self.state === 'playing' && !self.isGameOver) self.pauseGame();
+        });
+
+        document.addEventListener('pointerlockerror', (e) => {
+            self.handlePointerLockError(e);
         });
         
         this.canvas.addEventListener('mousemove', (e) => {
@@ -311,11 +331,9 @@ export class Game {
      */
     startGame() {
         if (this.state !== 'menu') return;
-        this.state = 'playing';
         this.audioManager.init();
-        this.audioManager.startMusic(this.currentLevel);
         this._menuActionTime = Date.now();
-        console.log('▶️ Игра начата!');
+        this.requestPointerLockAndPlay();
     }
     
     /**
@@ -324,12 +342,14 @@ export class Game {
     pauseGame() {
         if (this.state !== 'playing' || this.isGameOver) return;
         this.state = 'paused';
+        this._pointerLockPending = false;
+        this.resumeError = false;
         this.menu.focus = 0;
         this.menu.hover = -1;
         this.menu.drag = -1;
         
         if (document.pointerLockElement === this.canvas) {
-            this._suppressLockPause = true;
+            this.isProgrammaticUnlock = false;
             document.exitPointerLock();
         }
         
@@ -339,16 +359,86 @@ export class Game {
     }
     
     /**
-     * Возобновление игры из паузы
+     * Возобновление игры из паузы с учётом кулдауна после системного ESC
      */
     resumeGame() {
         if (this.state !== 'paused') return;
-        this.state = 'playing';
+
+        const remainingMs = this.lastEscapeUnlockTime === 0 ? 0 : Math.max(0,
+            ESCAPE_COOLDOWN_MS - (performance.now() - this.lastEscapeUnlockTime));
+
         this.menu.drag = -1;
         this.touchController.clearShootTrigger();
-        this.audioManager.resume();
         this._menuActionTime = Date.now();
-        console.log('▶️ Продолжаем!');
+        this.resumeError = false;
+        this.state = 'resuming';
+
+        if (remainingMs > 0) {
+            this.resumeTimeout = setTimeout(() => {
+                this.resumeTimeout = null;
+                this.requestPointerLockAndPlay();
+            }, remainingMs);
+        } else {
+            this.requestPointerLockAndPlay();
+        }
+    }
+
+    async requestPointerLockAndPlay() {
+        if (this._pointerLockPending) return;
+        if (this.state !== 'menu' && this.state !== 'resuming') return;
+
+        if (typeof this.canvas.requestPointerLock !== 'function') {
+            this.completePointerLockEntry();
+            return;
+        }
+
+        this._pointerLockPending = true;
+        try {
+            await this.canvas.requestPointerLock();
+        } catch (error) {
+            this.handlePointerLockError(error);
+        }
+    }
+
+    completePointerLockEntry() {
+        this._pointerLockPending = false;
+        this.resumeError = false;
+        if (this.resumeTimeout !== null) {
+            clearTimeout(this.resumeTimeout);
+            this.resumeTimeout = null;
+        }
+
+        if (this.state === 'menu') {
+            this.state = 'playing';
+            this.audioManager.startMusic(this.currentLevel);
+            console.log('▶️ Игра начата!');
+        } else if (this.state === 'resuming') {
+            this.state = 'playing';
+            this.audioManager.resume();
+            console.log('▶️ Продолжаем!');
+        }
+    }
+
+    handlePointerLockError(error) {
+        const wasResuming = this.state === 'resuming';
+        this._pointerLockPending = false;
+        this.isPointerLocked = document.pointerLockElement === this.canvas;
+        if (this.resumeTimeout !== null) {
+            clearTimeout(this.resumeTimeout);
+            this.resumeTimeout = null;
+        }
+
+        if (wasResuming) {
+            this.state = 'paused';
+            this.lastEscapeUnlockTime = 0;
+            this.resumeError = true;
+            this.menu.focus = 0;
+            this.menu.hover = -1;
+            this.menu.drag = -1;
+        } else if (this.state === 'playing' && !this.isPointerLocked && !this.isGameOver) {
+            this.pauseGame();
+        }
+        console.warn('Не удалось захватить курсор:', error);
     }
     
     /**
@@ -359,19 +449,14 @@ export class Game {
         const step = e.shiftKey ? 0.1 : 0.05;
         
         // Подтверждение: кнопка «Продолжить / Начать»
-        if (e.code === 'Enter' || e.code === 'Space') {
+        if (e.code === 'Enter' || e.code === 'Space' || (isPaused && e.code === 'KeyE')) {
             e.preventDefault();
-            if (this.menu.focus === 0) {
-                this.activateMenuButton();
-            }
+            if (isPaused || this.menu.focus === 0) this.activateMenuButton();
             return;
         }
         
-        // ESC — выйти из паузы
-        if (e.code === 'Escape') {
-            if (isPaused) this.resumeGame();
-            return;
-        }
+        // ESC не даёт Transient User Activation для повторного захвата
+        if (e.code === 'Escape') return;
         
         // Tab — переключение фокуса
         if (e.code === 'Tab') {
@@ -477,7 +562,7 @@ export class Game {
                 this.menu.drag = hit;
                 this.menu.focus = hit;
                 this.applySliderFromX(hit, mx);
-            } else if (hit === 0) {
+            } else if (hit === 0 || (this.state === 'paused' && hit === -1)) {
                 this.activateMenuButton();
             }
         } else if (type === 'move') {
@@ -1033,19 +1118,14 @@ export class Game {
         this.isGameOver = false;
         this.gameOverTime = 0;
         this.gameOverIsWin = false;
-        this.state = 'playing';
+        this.state = 'resuming';
         
         // Переспаиваем все объекты на карте
         this.spawnEntities();
         
         // Музыка текущего уровня продолжает играть (без перезапуска, если уже играет)
         this.audioManager.ensureMusicPlaying(this.currentLevel);
-        
-        // Выходим из pointer lock
-        if (document.pointerLockElement === this.canvas) {
-            this._suppressLockPause = true;
-            document.exitPointerLock();
-        }
+        this.requestPointerLockAndPlay();
         
         console.log(`✅ Респаун завершён! Врагов: ${this.enemies.length}, аптечек: ${this.loot.length}, монет: ${this.coins.length}`);
     }
@@ -1121,7 +1201,7 @@ export class Game {
         this.renderer.weaponShake.offsetY = 0;
         
         if (document.pointerLockElement === this.canvas) {
-            this._suppressLockPause = true;
+            this.isProgrammaticUnlock = true;
             document.exitPointerLock();
         }
     }
@@ -1144,7 +1224,7 @@ export class Game {
         this.renderer.weaponShake.offsetY = 0;
         
         if (document.pointerLockElement === this.canvas) {
-            this._suppressLockPause = true;
+            this.isProgrammaticUnlock = true;
             document.exitPointerLock();
         }
         
@@ -1348,15 +1428,15 @@ export class Game {
         const clampedDeltaTime = Math.min(deltaTime, 100);
         
         // Контроллеры: в игре и на Game Over (кнопка A — респаун),
-        // но не открыто, пока открыто меню (стартовый экран / пауза)
-        if (this.state !== 'menu' && this.state !== 'paused') {
+        // но не в меню и не во время ожидания Pointer Lock
+        if (this.state === 'playing' || this.state === 'gameover') {
             this.updateControllerData();
             this.updateTouchController();
         }
         
         if (this.isGameOver) return;
         
-        // Стартовый экран / пауза: игровой мир заморожен
+        // Меню и ожидание Pointer Lock: игровой мир заморожен
         if (this.state !== 'playing') return;
         
         const touchData = this.touchController.getControllerData();
@@ -1599,7 +1679,7 @@ export class Game {
         this.isGameOver = false;
         this.gameOverTime = 0;
         this.gameOverIsWin = false;
-        this.state = 'playing';
+        this.state = 'resuming';
         
         // Сброс состояний
         this.coinsCollected = 0;
@@ -1626,17 +1706,12 @@ export class Game {
         
         this.renderer.reset();
         
-        // Выход из pointer lock если он активен
-        if (document.pointerLockElement === this.canvas) {
-            this._suppressLockPause = true;
-            document.exitPointerLock();
-        }
-        
         // Генерация нового уровня
         this.generateLevel();
         
         // Новая тематическая музыка для нового уровня
         this.audioManager.startMusic(this.currentLevel);
+        this.requestPointerLockAndPlay();
         
         console.log(`➡️ Переход на уровень ${this.currentLevel}...`);
     }
@@ -1722,14 +1797,15 @@ export class Game {
         // Отрисовка тач-контроллера (джойстики и кнопки поверх игры)
         this.touchController.render(this.ctx, this.width, this.height);
         
-        // Меню: стартовый экран / пауза
-        if (this.state === 'menu' || this.state === 'paused') {
+        // Меню: стартовый экран / пауза / ожидание Pointer Lock
+        if (this.state === 'menu' || this.state === 'paused' || this.state === 'resuming') {
             this.renderer.renderMenu(this.ctx, this.width, this.height,
-                this.state === 'menu' ? 'start' : 'pause', {
+                this.state === 'menu' ? 'start' : this.state === 'resuming' ? 'resuming' : 'pause', {
                     sfxVolume: this.audioManager.sfxVolume,
                     musicVolume: this.audioManager.musicVolume,
                     focus: this.menu.focus,
                     hover: this.menu.hover,
+                    resumeError: this.resumeError,
                     layout: this.getMenuLayout()
                 });
         }
