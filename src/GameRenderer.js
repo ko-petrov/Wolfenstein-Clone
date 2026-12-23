@@ -5,6 +5,12 @@ const ENEMY_SPRITE_W = 64;
 const ENEMY_SPRITE_H = 128;
 const WALL_TEXTURE_SIZE = 64;
 
+// Ступени квантования тумана стен (меньше строк и fillRect-ов на кадр)
+const FOG_STEPS = 24;
+const WALL_SIDE_SHADE = 'rgba(0, 0, 0, 0.16)';
+const FOG_MIN_DIST = 0.3;
+const FOG_INV_RANGE = 1 / (5 - FOG_MIN_DIST);
+
 const LEVEL_VISUAL_THEMES = [
     {
         ceiling: '#484137', floor: '#2b251d', fog: [61, 56, 47], minimap: '#a58f68',
@@ -120,6 +126,14 @@ export class GameRenderer {
             finishBurstMaxOffset: 0,
             phase: 0
         };
+        
+        // Полноэкранная вспышка (выстрел из ракетницы)
+        this.screenFlash = {
+            active: false,
+            remaining: 0,
+            duration: 0,
+            rgb: '255,150,50'
+        };
     }
     
     reset() {
@@ -150,6 +164,9 @@ export class GameRenderer {
         this.weaponShake.duration = 0;
         this.weaponShake.totalDuration = 0;
         this.weaponShake.maxOffset = 0;
+        this.screenFlash.active = false;
+        this.screenFlash.remaining = 0;
+        this.screenFlash.duration = 0;
     }
     
     getLevelVisualTheme(level) {
@@ -158,14 +175,43 @@ export class GameRenderer {
         return LEVEL_VISUAL_THEMES[index];
     }
 
-    getWallTexture(level) {
+    getWallTexture(level, dark = false) {
         if (!this._wallTextureCache) this._wallTextureCache = new Map();
         const theme = this.getLevelVisualTheme(level);
-        const cacheKey = LEVEL_VISUAL_THEMES.indexOf(theme);
+        const themeIndex = LEVEL_VISUAL_THEMES.indexOf(theme);
+        const cacheKey = dark ? `${themeIndex}-dark` : themeIndex;
         if (!this._wallTextureCache.has(cacheKey)) {
-            this._wallTextureCache.set(cacheKey, this.buildWallTexture(theme, cacheKey + 1));
+            const texture = this.buildWallTexture(theme, themeIndex + 1);
+            this._wallTextureCache.set(cacheKey, dark ? this.darkenWallTexture(texture) : texture);
         }
         return this._wallTextureCache.get(cacheKey);
+    }
+
+    darkenWallTexture(texture) {
+        const canvas = document.createElement('canvas');
+        canvas.width = texture.width;
+        canvas.height = texture.height;
+        const g = canvas.getContext('2d');
+        g.imageSmoothingEnabled = false;
+        g.drawImage(texture, 0, 0);
+        g.fillStyle = WALL_SIDE_SHADE;
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas;
+    }
+
+    getFogPalette(level) {
+        if (!this._fogPaletteCache) this._fogPaletteCache = new Map();
+        const theme = this.getLevelVisualTheme(level);
+        const themeIndex = LEVEL_VISUAL_THEMES.indexOf(theme);
+        if (!this._fogPaletteCache.has(themeIndex)) {
+            const fogRgb = theme.fog.join(', ');
+            const palette = new Array(FOG_STEPS);
+            for (let s = 0; s < FOG_STEPS; s++) {
+                palette[s] = `rgba(${fogRgb}, ${(s / (FOG_STEPS - 1)).toFixed(3)})`;
+            }
+            this._fogPaletteCache.set(themeIndex, palette);
+        }
+        return this._fogPaletteCache.get(themeIndex);
     }
 
     buildWallTexture(theme, level) {
@@ -491,7 +537,7 @@ export class GameRenderer {
         this.recoil = recoil;
     }
     
-    render(canvas, ctx, width, height, keys, player, weapon, map, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, enemies, loot, coins, coinsCollected, score, health, isGameOver, gameOverTime, gameOverWin, enemiesKilled, currentLevel = 1, deltaTime = 5.56) {
+    render(canvas, ctx, width, height, keys, player, weapon, map, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, enemies, loot, coins, weaponPickups, coinsCollected, score, health, isGameOver, gameOverTime, gameOverWin, enemiesKilled, currentLevel = 1, deltaTime = 5.56, effects = null) {
         // Вычисляем смещение камеры для эффекта покачивания (Bobbing)
         let cameraBobY = 0;
         let cameraBobX = 0;
@@ -555,7 +601,7 @@ export class GameRenderer {
         ctx.fillRect(0, 0, width, height);
 
         // 4. Миникарта
-        this.renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel);
+        this.renderMinimap(ctx, width, height, player, map, loot, coins, weaponPickups, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel);
 
         // 5. Враги
         this.renderEnemies(ctx, zBuffer, horizonY, cameraBobX, player, enemies);
@@ -565,9 +611,22 @@ export class GameRenderer {
         
         // 6.5. Монеты
         this.renderCoins(ctx, zBuffer, horizonY, cameraBobX, player, coins);
+        
+        // 6.6. Выпавшее оружие (автомат / ракетница)
+        this.renderWeaponPickups(ctx, zBuffer, horizonY, cameraBobX, player, weaponPickups);
+
+        // 6.7. Мировые частицы эффектов (искры/дым от попаданий)
+        if (effects) {
+            effects.renderWorld(ctx, player, zBuffer, horizonY, cameraBobX, width, height);
+        }
 
         // 7. Оружие
         this.renderWeapon(ctx, width, height, keys, player, weapon);
+        
+        // 7.1. Экранно-пространственные частицы (дым от ствола)
+        if (effects) {
+            effects.renderScreen(ctx, width, height);
+        }
         
         // 7.5. Обновляем тряску от урона
         this.updateDamageShake(deltaTime);
@@ -580,6 +639,10 @@ export class GameRenderer {
         
         // 7.6. Виньетки
         this.drawVignettes(ctx, width, height, player, deltaTime);
+        
+        // 7.65. Полноэкранная вспышка (выстрел из ракетницы)
+        this.updateScreenFlash(deltaTime);
+        this.drawScreenFlash(ctx, width, height);
         
         // 8. Счётчик очков
         this.renderScore(ctx, width, coinsCollected);
@@ -606,7 +669,8 @@ export class GameRenderer {
         const rayStep = player.fov / numRays;
         const zBuffer = new Array(numRays).fill(0);
         const wallTexture = this.getWallTexture(currentLevel);
-        const fogRgb = this.getLevelVisualTheme(currentLevel).fog.join(', ');
+        const wallTextureDark = this.getWallTexture(currentLevel, true);
+        const fogPalette = this.getFogPalette(currentLevel);
 
         ctx.save();
         ctx.imageSmoothingEnabled = false;
@@ -694,29 +758,24 @@ export class GameRenderer {
             }
 
             ctx.drawImage(
-                wallTexture,
+                side === 1 ? wallTextureDark : wallTexture,
                 textureX, 0, 1, WALL_TEXTURE_SIZE,
                 screenX, drawStart, 1, lineHeight
             );
 
-            if (side === 1) {
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+            let fogFactor = (perpWallDist - FOG_MIN_DIST) * FOG_INV_RANGE;
+            if (fogFactor > 0) {
+                if (fogFactor > 1) fogFactor = 1;
+                ctx.fillStyle = fogPalette[(fogFactor * (FOG_STEPS - 1) + 0.5) | 0];
                 ctx.fillRect(screenX, drawStart, 1, lineHeight);
             }
-
-            const minDistance = 0.3;
-            const maxDistance = 5;
-            let fogFactor = (perpWallDist - minDistance) / (maxDistance - minDistance);
-            fogFactor = Math.max(0, Math.min(1, fogFactor));
-            ctx.fillStyle = `rgba(${fogRgb}, ${fogFactor})`;
-            ctx.fillRect(screenX, drawStart, 1, lineHeight);
         }
 
         ctx.restore();
         return zBuffer;
     }
     
-    renderMinimap(ctx, width, height, player, map, loot, coins, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel = 1) {
+    renderMinimap(ctx, width, height, player, map, loot, coins, weaponPickups, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, currentLevel = 1) {
         const aspectRatio = width > height ? width / height : height / width;
         const divisor = aspectRatio >= 2 ? 3 : 4;
         const minimapSize = width > height ? height / divisor : width / divisor;
@@ -775,6 +834,18 @@ export class GameRenderer {
             ctx.arc(coinMiniX, coinMiniY, mapScale / 3, 0, Math.PI * 2);
             ctx.fill();
             ctx.strokeStyle = 'rgba(122, 86, 15, 0.9)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+
+        for (let pickup of weaponPickups) {
+            const pickupMiniX = startX + (pickup.x / TILE_SIZE) * mapScale;
+            const pickupMiniY = startY + (pickup.y / TILE_SIZE) * mapScale;
+            ctx.fillStyle = pickup.weaponId === 'rocketLauncher' ? '#ff8c42' : '#9ad1ff';
+            ctx.beginPath();
+            ctx.arc(pickupMiniX, pickupMiniY, Math.max(2, mapScale / 2), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
             ctx.lineWidth = 1;
             ctx.stroke();
         }
@@ -1260,6 +1331,95 @@ export class GameRenderer {
         }
     }
     
+    /**
+     * Отрисовка оружия, выпавшего из врагов (пикап на земле)
+     */
+    renderWeaponPickups(ctx, zBuffer, horizonY, cameraBobX, player, weaponPickups) {
+        for (let pickup of weaponPickups) {
+            const dx = pickup.x - player.x;
+            const dy = pickup.y - player.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            const angleToPickup = Math.atan2(dy, dx);
+            let angleDiff = angleToPickup - player.angle;
+            
+            while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+            while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+            
+            if (Math.abs(angleDiff) < player.fov / 2 && dist > 10 && dist < 800) {
+                const screenX = (0.5 * (angleDiff / (player.fov / 2)) + 0.5) * this.width + cameraBobX;
+                
+                const spriteHeight = this.height * 10 / dist;
+                const spriteWidth = spriteHeight * 1.6;
+                
+                const spriteLeft = Math.max(0, Math.floor(screenX - spriteWidth / 2));
+                const spriteRight = Math.min(this.width, Math.ceil(screenX + spriteWidth / 2));
+                
+                const isRocket = pickup.weaponId === 'rocketLauncher';
+                const bodyColor = isRocket ? '#5a6444' : '#3a3a3a';
+                const stockColor = isRocket ? '#39402c' : '#3a2a1a';
+                const accentColor = isRocket ? '#ff8c42' : '#9ad1ff';
+                
+                ctx.save();
+                const spriteTopY = horizonY + spriteHeight * 1.3;
+                ctx.translate(screenX, spriteTopY + spriteHeight / 2);
+                
+                // Подсветка под оружием
+                ctx.fillStyle = isRocket ? 'rgba(255, 140, 66, 0.25)' : 'rgba(154, 209, 255, 0.25)';
+                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
+                    if (dist >= zBuffer[screenXPos] * 64) continue;
+                    const relativeX = (screenXPos - screenX) / (spriteWidth / 2);
+                    if (relativeX >= -1 && relativeX <= 1) {
+                        const glowHalf = Math.sqrt(Math.max(0, 1 - relativeX * relativeX)) * spriteHeight * 0.16;
+                        ctx.fillRect(screenXPos - screenX, spriteHeight * 0.42 - glowHalf, 1, glowHalf * 2);
+                    }
+                }
+                
+                // Корпус (горизонтальная труба/ствол)
+                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
+                    if (dist >= zBuffer[screenXPos] * 64) continue;
+                    const relativeX = (screenXPos - screenX) / (spriteWidth / 2);
+                    if (relativeX >= -0.85 && relativeX <= 0.85) {
+                        ctx.fillStyle = bodyColor;
+                        ctx.fillRect(screenXPos - screenX, -spriteHeight * 0.14, 1, spriteHeight * 0.28);
+                    }
+                }
+                
+                // Приклад / задняя часть
+                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
+                    if (dist >= zBuffer[screenXPos] * 64) continue;
+                    const relativeX = (screenXPos - screenX) / (spriteWidth / 2);
+                    if (relativeX >= -0.95 && relativeX <= -0.7) {
+                        ctx.fillStyle = stockColor;
+                        ctx.fillRect(screenXPos - screenX, -spriteHeight * 0.28, 1, spriteHeight * 0.56);
+                    }
+                }
+                
+                // Акцент на дульной части (ракета / ствол автомата)
+                for (let screenXPos = spriteLeft; screenXPos < spriteRight; screenXPos++) {
+                    if (dist >= zBuffer[screenXPos] * 64) continue;
+                    const relativeX = (screenXPos - screenX) / (spriteWidth / 2);
+                    if (isRocket) {
+                        if (relativeX >= 0.7 && relativeX <= 0.95) {
+                            ctx.fillStyle = accentColor;
+                            ctx.fillRect(screenXPos - screenX, -spriteHeight * 0.2, 1, spriteHeight * 0.4);
+                        }
+                    } else if (relativeX >= 0.85 && relativeX <= 0.95) {
+                        ctx.fillStyle = '#1a1a1a';
+                        ctx.fillRect(screenXPos - screenX, -spriteHeight * 0.1, 1, spriteHeight * 0.2);
+                    }
+                }
+                
+                ctx.restore();
+            }
+        }
+    }
+    
+    /**
+     * Отрисовка текущего оружия.
+     * Диспетчер по weapon.def.id: для нового оружия добавьте ветку
+     * и спрайт-функцию renderXxxSprite(ctx, weapon).
+     */
     renderWeapon(ctx, width, height, keys, player, weapon) {
         const scale = Math.min(width, height) / 800;
         
@@ -1293,7 +1453,28 @@ export class GameRenderer {
         ctx.save();
         ctx.translate(weaponX + bobbingOffsetX, weaponY + weapon.recoil + bobbingOffsetY);
         ctx.scale(scale, scale);
+        
+        const weaponId = weapon.def ? weapon.def.id : 'pistol';
+        switch (weaponId) {
+            case 'rifle':
+                this.renderRifleSprite(ctx, weapon);
+                break;
+            case 'rocketLauncher':
+                this.renderRocketLauncherSprite(ctx, weapon);
+                break;
+            case 'pistol':
+            default:
+                this.renderPistolSprite(ctx, weapon);
+                break;
+        }
 
+        ctx.restore();
+    }
+    
+    /**
+     * Спрайт пистолета (локальные координаты: центр экрана снизу, ствол вверх)
+     */
+    renderPistolSprite(ctx, weapon) {
         // Рукоять
         ctx.fillStyle = '#1a1a1a';
         ctx.beginPath();
@@ -1377,8 +1558,181 @@ export class GameRenderer {
             ctx.arc(0, -90, 12, 0, Math.PI * 2);
             ctx.fill();
         }
-
-        ctx.restore();
+    }
+    
+    /**
+     * Спрайт автомата (локальные координаты: центр экрана снизу, ствол вверх)
+     */
+    renderRifleSprite(ctx, weapon) {
+        // Приклад
+        ctx.fillStyle = '#3a2a1a';
+        ctx.beginPath();
+        ctx.moveTo(-30, 10);
+        ctx.lineTo(-38, 110);
+        ctx.lineTo(38, 110);
+        ctx.lineTo(30, 10);
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.fillStyle = '#2a1e12';
+        ctx.fillRect(-34, 60, 68, 12);
+        
+        // Цевьё
+        ctx.fillStyle = '#2f2f2f';
+        ctx.fillRect(-32, -30, 64, 45);
+        
+        ctx.fillStyle = '#3d3d3d';
+        ctx.fillRect(-32, -30, 64, 8);
+        
+        // Рукоять
+        ctx.fillStyle = '#1a1a1a';
+        ctx.beginPath();
+        ctx.moveTo(-14, 15);
+        ctx.lineTo(-22, 78);
+        ctx.lineTo(6, 78);
+        ctx.lineTo(2, 15);
+        ctx.closePath();
+        ctx.fill();
+        
+        // Магазин
+        ctx.fillStyle = '#242424';
+        ctx.beginPath();
+        ctx.moveTo(16, 15);
+        ctx.lineTo(28, 62);
+        ctx.lineTo(46, 56);
+        ctx.lineTo(32, 12);
+        ctx.closePath();
+        ctx.fill();
+        
+        // Ствольная коробка
+        ctx.fillStyle = '#333333';
+        ctx.fillRect(-26, -45, 52, 18);
+        
+        // Ствол
+        ctx.fillStyle = '#2a2a2a';
+        ctx.fillRect(-10, -120, 20, 80);
+        
+        ctx.fillStyle = '#3a3a3a';
+        ctx.fillRect(-7, -120, 14, 80);
+        
+        // Мушка
+        ctx.fillStyle = '#1a1a1a';
+        ctx.fillRect(-3, -130, 6, 12);
+        
+        // Дульный срез
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-8, -124, 16, 6);
+        
+        // Эффект выстрела
+        if (weapon.isShooting && weapon.shootTimer > 3) {
+            ctx.fillStyle = 'rgba(255, 200, 50, 0.8)';
+            ctx.beginPath();
+            ctx.moveTo(-22, -124);
+            ctx.lineTo(0, -165);
+            ctx.lineTo(22, -124);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.fillStyle = 'rgba(255, 255, 100, 0.9)';
+            ctx.beginPath();
+            ctx.moveTo(-12, -124);
+            ctx.lineTo(0, -145);
+            ctx.lineTo(12, -124);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
+            ctx.beginPath();
+            ctx.arc(0, -126, 9, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    
+    /**
+     * Спрайт ракетницы (локальные координаты: центр экрана снизу, ствол вверх)
+     */
+    renderRocketLauncherSprite(ctx, weapon) {
+        // Задняя раструбная часть
+        ctx.fillStyle = '#3a4230';
+        ctx.beginPath();
+        ctx.ellipse(0, 45, 34, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Основная труба
+        ctx.fillStyle = '#4a5238';
+        ctx.fillRect(-28, -105, 56, 150);
+        
+        ctx.fillStyle = '#5a6444';
+        ctx.fillRect(-20, -105, 40, 150);
+        
+        // Полосы-крепёж на трубе
+        ctx.fillStyle = '#39402c';
+        ctx.fillRect(-28, -60, 56, 6);
+        ctx.fillRect(-28, 0, 56, 6);
+        
+        // Горловина трубы
+        ctx.fillStyle = '#101010';
+        ctx.beginPath();
+        ctx.ellipse(0, -105, 28, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Боеголовка ракеты в горловине
+        ctx.fillStyle = '#c0392b';
+        ctx.beginPath();
+        ctx.ellipse(0, -103, 16, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.fillStyle = '#e74c3c';
+        ctx.beginPath();
+        ctx.ellipse(0, -104, 10, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Рукоять
+        ctx.fillStyle = '#1a1a1a';
+        ctx.fillRect(-10, 25, 20, 62);
+        
+        ctx.fillStyle = '#0d0d0d';
+        ctx.fillRect(-8, 35, 16, 45);
+        
+        // Прицел
+        ctx.fillStyle = '#222222';
+        ctx.fillRect(-4, -128, 8, 24);
+        
+        ctx.fillStyle = '#333333';
+        ctx.fillRect(-7, -132, 14, 6);
+        
+        // Эффект выстрела (мощная вспышка)
+        if (weapon.isShooting && weapon.shootTimer > 10) {
+            // Внешний слой свечения
+            const glow = ctx.createRadialGradient(0, -110, 0, 0, -110, 95);
+            glow.addColorStop(0, 'rgba(255, 160, 60, 0.5)');
+            glow.addColorStop(1, 'rgba(255, 160, 60, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(0, -110, 95, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = 'rgba(255, 140, 40, 0.85)';
+            ctx.beginPath();
+            ctx.moveTo(-40, -105);
+            ctx.lineTo(0, -185);
+            ctx.lineTo(40, -105);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.fillStyle = 'rgba(255, 200, 80, 0.9)';
+            ctx.beginPath();
+            ctx.moveTo(-24, -105);
+            ctx.lineTo(0, -150);
+            ctx.lineTo(24, -105);
+            ctx.closePath();
+            ctx.fill();
+            
+            ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
+            ctx.beginPath();
+            ctx.arc(0, -110, 16, 0, Math.PI * 2);
+            ctx.fill();
+        }
     }
     
     drawVignettes(ctx, width, height, player, deltaTime = 5.56) {
@@ -1594,6 +1948,41 @@ export class GameRenderer {
         };
     }
     
+    // --- Методы для полноэкранной вспышки ---
+    
+    activateScreenFlash(durationMs, rgb) {
+        this.screenFlash.active = true;
+        this.screenFlash.remaining = durationMs;
+        this.screenFlash.duration = durationMs;
+        this.screenFlash.rgb = rgb;
+    }
+    
+    updateScreenFlash(deltaTime) {
+        if (this.screenFlash.active) {
+            this.screenFlash.remaining -= deltaTime;
+            if (this.screenFlash.remaining <= 0) {
+                this.screenFlash.active = false;
+                this.screenFlash.remaining = 0;
+            }
+        }
+    }
+    
+    drawScreenFlash(ctx, width, height) {
+        if (!this.screenFlash.active || this.screenFlash.duration <= 0) return;
+        
+        const t = Math.max(0, this.screenFlash.remaining / this.screenFlash.duration);
+        const intensity = 0.35 * t;
+        const centerX = width / 2;
+        const centerY = height / 2;
+        const maxRadius = Math.sqrt(centerX * centerX + centerY * centerY);
+        
+        const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, maxRadius);
+        gradient.addColorStop(0, `rgba(${this.screenFlash.rgb}, ${intensity})`);
+        gradient.addColorStop(1, `rgba(${this.screenFlash.rgb}, 0)`);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, width, height);
+    }
+    
     // --- Методы для тряски от отдачи оружия ---
     
     activateWeaponRecoilShake(duration = 180, maxOffset = 55) {
@@ -1601,7 +1990,7 @@ export class GameRenderer {
         this.weaponShake.duration = duration;
         this.weaponShake.totalDuration = duration;
         this.weaponShake.maxOffset = maxOffset;
-        console.log(`🔫 Weapon Recoil Shake Activated: duration=${duration}ms, maxOffset=${maxOffset}`);
+        // console.log(`🔫 Weapon Recoil Shake Activated: duration=${duration}ms, maxOffset=${maxOffset}`);
     }
     
     updateWeaponShake(deltaTime) {
@@ -1811,10 +2200,22 @@ export class GameRenderer {
 
         this.drawPanel(ctx, px, py, pw, ph);
 
-        let ammoText = `${weapon.ammo}/∞`;
+        const def = weapon.def;
+        const isLimited = def && def.limitedAmmo;
+
+        let ammoText = isLimited ? `${weapon.ammo}/${weapon.maxAmmo}` : `${weapon.ammo}/∞`;
 
         if (weapon.isReloading) {
-            ammoText = '-/∞';
+            ammoText = isLimited ? `-${weapon.maxAmmo}` : '-/∞';
+        }
+
+        // Название нового оружия над панелью патронов
+        if (def && def.id !== 'pistol') {
+            ctx.font = this.hudFont(10);
+            ctx.fillStyle = '#e6c66a';
+            ctx.textAlign = 'right';
+            ctx.fillText(def.name.toUpperCase(), px + pw, py - 6);
+            ctx.textAlign = 'left';
         }
 
         ctx.font = this.hudFont(13);

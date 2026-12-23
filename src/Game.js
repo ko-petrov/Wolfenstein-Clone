@@ -8,6 +8,8 @@ import { Player } from './Player.js';
 import { Enemy } from './Enemy.js';
 import { GameRenderer } from './GameRenderer.js';
 import { TouchController } from './TouchController.js';
+import { EffectsManager } from './Effects.js';
+import { WEAPONS, WEAPON_ORDER, DEFAULT_WEAPON_ID, getWeaponDef, createWeaponState, DROPPABLE_WEAPONS, WEAPON_DROP_CHANCE, WEAPON_DROP_COOLDOWN_MS } from './Weapons.js';
 
 // Константы
 const TILE_SIZE = 64;
@@ -29,6 +31,7 @@ export class Game {
         this.audioManager = new AudioManager();
         this.player = new Player();
         this.renderer = new GameRenderer(canvas, this.width, this.height);
+        this.effects = new EffectsManager();
         
         // Состояние игры
         this.isGameOver = false;
@@ -63,15 +66,13 @@ export class Game {
         this.currentLevel = 1;
         
         // Оружие
-        this.weapon = {
-            isShooting: false,
-            shootTimer: 0,
-            recoil: 0,
-            ammo: 12,
-            maxAmmo: 12,
-            isReloading: false,
-            reloadTimer: 0
-        };
+        this.weapon = createWeaponState(DEFAULT_WEAPON_ID);
+        // Найденное оружие: id -> состояние (сохраняет остаток патронов)
+        this.weaponStates = { [DEFAULT_WEAPON_ID]: this.weapon };
+        // Оружие, выпавшее из врагов и лежащее на карте
+        this.weaponPickups = [];
+        // Момент последнего дропа оружия (для кулдауна)
+        this.lastWeaponDropTime = 0;
         
         // Переменные для звука перезарядки
         this.lastReloadLoopTime = 0;
@@ -87,6 +88,7 @@ export class Game {
         
         // Управление
         this.keys = {};
+        this.mouseFireHeld = false;
         
         // Pointer Lock
         this.isPointerLocked = false;
@@ -206,6 +208,13 @@ export class Game {
             if (e.code === 'Digit1') {
                 self.shoot();
             }
+            
+            // Переключение оружия: Digit2..Digit9 -> WEAPON_ORDER[1..7]
+            const digitMatch = e.code.match(/^Digit([2-9])$/);
+            if (digitMatch) {
+                const weaponId = WEAPON_ORDER[parseInt(digitMatch[1]) - 1];
+                if (weaponId) self.switchWeapon(weaponId);
+            }
         });
         
         window.addEventListener('keyup', (e) => {
@@ -218,7 +227,12 @@ export class Game {
         });
         
         window.addEventListener('mouseup', () => {
+            self.mouseFireHeld = false;
             self.handleMenuPointer('up', null);
+        });
+        
+        window.addEventListener('blur', () => {
+            self.mouseFireHeld = false;
         });
         
         this.canvas.addEventListener('click', () => {
@@ -283,6 +297,7 @@ export class Game {
                         }
                     }
                 } else {
+                    self.mouseFireHeld = true;
                     self.shoot();
                 }
             }
@@ -346,6 +361,7 @@ export class Game {
     pauseGame() {
         if (this.state !== 'playing' || this.isGameOver) return;
         this.state = 'paused';
+        this.mouseFireHeld = false;
         this._pointerLockPending = false;
         this.resumeError = false;
         this.menu.focus = 0;
@@ -830,6 +846,8 @@ export class Game {
     shoot() {
         if (this.state !== 'playing') return;
         
+        const def = this.weapon.def;
+        
         if (this.isGameOver || this.weapon.isShooting || this.weapon.isReloading || this.weapon.ammo <= 0) {
             if (this.weapon.ammo <= 0 && !this.weapon.isReloading) {
                 this.reloadWeapon();
@@ -837,23 +855,33 @@ export class Game {
             return;
         }
         
-        this.audioManager.playShootSound();
+        // Ракетница: отдельный звук запуска + визуальные эффекты
+        if (def.id === 'rocketLauncher') {
+            this.audioManager.playRocketLaunchSound();
+            const scale = Math.min(this.width, this.height) / 800;
+            this.effects.spawnMuzzleSmoke(this.width / 2, this.height - 120 * scale);
+            this.renderer.activateScreenFlash(150, '255,150,50');
+        } else {
+            this.audioManager.playShootSound();
+        }
         this.weapon.ammo--;
         
-        if (this.weapon.ammo === 0) {
+        if (this.weapon.ammo === 0 && def.autoReloadOnEmpty) {
             this.reloadWeapon();
+        } else if (this.weapon.ammo === 0 && def.limitedAmmo) {
+            this.scheduleLimitedWeaponExpire(def.id);
         }
         
         this.weapon.isShooting = true;
-        this.weapon.shootTimer = 15;
-        this.weapon.recoil = 20;
+        this.weapon.shootTimer = def.fireDuration;
+        this.weapon.recoil = def.recoil;
         
         // Активация тряски камеры для отдачи оружия
-        this.renderer.activateWeaponRecoilShake(1000, 15);
+        this.renderer.activateWeaponRecoilShake(def.shake[0], def.shake[1]);
 
         // Триггер звука для ИИ врагов
         this.soundTrigger = { x: this.player.x, y: this.player.y };
-        this.soundTriggerTimer = 2000; // Звук слышен в течение 2 секунд
+        this.soundTriggerTimer = def.soundTriggerDuration; // Звук слышен в течение заданного времени
         
         // Поиск ближайшего врага
         this.checkShootHit();
@@ -987,6 +1015,7 @@ export class Game {
     checkShootHit() {
         let closestEnemy = null;
         let closestDist = Infinity;
+        const aimTolerance = this.weapon.def.aimTolerance;
 
         for (let enemy of this.enemies) {
             if (enemy.isDead) continue;
@@ -1001,7 +1030,7 @@ export class Game {
             while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
             while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
 
-            if (Math.abs(angleDiff) < 0.1) {
+            if (Math.abs(angleDiff) < aimTolerance) {
                 if (!this.isWallBetween(this.player.x, this.player.y, enemy.x, enemy.y)) {
                     if (dist < closestDist) {
                         closestDist = dist;
@@ -1012,13 +1041,24 @@ export class Game {
         }
 
         if (closestEnemy) {
-            closestEnemy.health--;
+            const isRocketHit = this.weapon.def.id === 'rocketLauncher';
+            
+            closestEnemy.health -= this.weapon.def.damage;
             closestEnemy.isHit = true;
             closestEnemy.hitTimer = 10;
+            
+            if (isRocketHit) {
+                this.effects.spawnImpactBurst(closestEnemy.x, closestEnemy.y, false);
+                this.audioManager.playExplosionSound();
+            }
             
             this.audioManager.playHitSound();
             
             if (closestEnemy.health <= 0) {
+                // Крупный второй всплеск при убийстве ракетницей
+                if (isRocketHit) {
+                    this.effects.spawnImpactBurst(closestEnemy.x, closestEnemy.y, true);
+                }
                 closestEnemy.isDead = true;
                 this.enemiesKilled++;
                 
@@ -1049,6 +1089,9 @@ export class Game {
                         });
                     }
                 }
+                
+                // Шанс дропа оружия (автомат / ракетница)
+                this.maybeDropWeapon(closestEnemy.x, closestEnemy.y);
                 
                 // Переспаун врага
                 setTimeout(() => {
@@ -1096,15 +1139,11 @@ export class Game {
         // Восстанавливаем HP до максимума
         this.player.health = this.player.maxHealth;
         
-        // Восстанавливаем патроны
-        this.weapon.ammo = this.weapon.maxAmmo;
-        this.weapon.isReloading = false;
-        this.weapon.reloadTimer = 0;
+        // Восстанавливаем патроны и сбрасываем оружие к пистолету
+        this.resetToDefaultWeapon();
         
-        // Сброс состояний оружия
-        this.weapon.isShooting = false;
-        this.weapon.shootTimer = 0;
-        this.weapon.recoil = 0;
+        // Сбрасываем частицы эффектов
+        this.effects.reset();
         
         // Устанавливаем таймер неуязвимости
         this.safeTimer = this.safeDuration;
@@ -1139,15 +1178,95 @@ export class Game {
      */
     reloadWeapon() {
         if (this.state !== 'playing') return;
+        if (this.weapon.def.limitedAmmo) return;
         if (this.weapon.isReloading || this.weapon.ammo === this.weapon.maxAmmo) return;
         
+        const def = this.weapon.def;
+        
         this.weapon.isReloading = true;
-        this.weapon.reloadTimer = 300;
+        this.weapon.reloadTimer = def.reloadTime;
         this.lastReloadLoopTime = 0;
         
         this.audioManager.playReloadStartSound();
-        this.renderer.activateReloadShake(1665, 4); // 1.665s = 300 frames at ~180fps
+        this.renderer.activateReloadShake(def.reloadStartShake[0], def.reloadStartShake[1]);
         console.log('Перезарядка...');
+    }
+    
+    /**
+     * Переключение оружия (клавиши Digit2..Digit9).
+     * Доступно только оружие, найденное игроком (выпавшее из врагов).
+     * @param {string} id - идентификатор оружия из реестра WEAPONS
+     */
+    switchWeapon(id) {
+        if (!WEAPONS[id] || id === this.weapon.def.id) return;
+        
+        if (!this.weaponStates[id]) {
+            console.log(`🔫 Оружие "${WEAPONS[id].name}" ещё не найдено`);
+            return;
+        }
+        
+        this.weapon = this.weaponStates[id];
+        console.log(`🔫 Переключение на оружие: ${this.weapon.def.name}`);
+    }
+    
+    /**
+     * Подбор оружия: экипируется и сохраняется в weaponStates
+     * (повторный подбор создаёт свежее состояние с полным магазином)
+     */
+    acquireWeapon(id) {
+        if (!WEAPONS[id]) return;
+        
+        this.weaponStates[id] = createWeaponState(id);
+        this.weapon = this.weaponStates[id];
+        console.log(`🔫 Подобрано оружие: ${this.weapon.def.name} (патронов: ${this.weapon.ammo})`);
+    }
+    
+    /**
+     * Полный сброс оружия к пистолету: вызывается при респауне,
+     * переходе на уровень и рестарте игры
+     */
+    resetToDefaultWeapon() {
+        this.weapon = createWeaponState(DEFAULT_WEAPON_ID);
+        this.weaponStates = { [DEFAULT_WEAPON_ID]: this.weapon };
+        this.weaponPickups = [];
+        this.lastWeaponDropTime = 0;
+    }
+    
+    /**
+     * Шанс дропа оружия с убитого врага (с кулдауном — «периодически»)
+     */
+    maybeDropWeapon(x, y) {
+        const now = Date.now();
+        if (now - this.lastWeaponDropTime < WEAPON_DROP_COOLDOWN_MS) return;
+        if (Math.random() >= WEAPON_DROP_CHANCE) return;
+        
+        // Автомат выпадает чаще ракетницы
+        const weaponId = Math.random() < 0.7 ? DROPPABLE_WEAPONS[0] : DROPPABLE_WEAPONS[1];
+        
+        this.weaponPickups.push({
+            x: x + (Math.random() - 0.5) * 40,
+            y: y + (Math.random() - 0.5) * 40,
+            weaponId,
+            radius: 18
+        });
+        this.lastWeaponDropTime = now;
+        console.log(`💧 Враг выбросил оружие: ${WEAPONS[weaponId].name}`);
+    }
+    
+    /**
+     * Ограниченное оружие исчезает после последнего патрона:
+     * игрок возвращается к пистолету (с небольшой задержкой)
+     */
+    scheduleLimitedWeaponExpire(weaponId) {
+        setTimeout(() => {
+            if (this.weapon.def.id !== weaponId || this.weapon.ammo > 0 || this.weapon.isReloading) {
+                return;
+            }
+            
+            delete this.weaponStates[weaponId];
+            this.weapon = this.weaponStates[DEFAULT_WEAPON_ID];
+            console.log(`💥 ${WEAPONS[weaponId].name} израсходован — оружие исчезло`);
+        }, 350);
     }
     
     /**
@@ -1159,12 +1278,8 @@ export class Game {
         this.player.health = this.player.maxHealth;
         this.player.angle = 0;
         
-        this.weapon.isShooting = false;
-        this.weapon.shootTimer = 0;
-        this.weapon.recoil = 0;
-        this.weapon.ammo = this.weapon.maxAmmo;
-        this.weapon.isReloading = false;
-        this.weapon.reloadTimer = 0;
+        this.resetToDefaultWeapon();
+        this.effects.reset();
         
         this.isGameOver = false;
         this.gameOverTime = 0;
@@ -1195,6 +1310,7 @@ export class Game {
         this.gameOverTime = Date.now();
         this.gameOverIsWin = false;
         this.state = 'gameover';
+        this.mouseFireHeld = false;
         
         // Остановка тряски камеры
         this.renderer.damageShake.active = false;
@@ -1458,11 +1574,20 @@ export class Game {
         if (this.weapon.isShooting) {
             const shootFrameTime = 5.56; // ~180 FPS
             this.weapon.shootTimer -= clampedDeltaTime / shootFrameTime;
-            this.weapon.recoil *= 0.8;
+            this.weapon.recoil *= this.weapon.def.recoilDecay;
             if (this.weapon.shootTimer <= 0) {
                 this.weapon.isShooting = false;
             }
         }
+        
+        // Автоматический огонь: удержание ЛКМ стреляет непрерывно
+        // (темп ограничен fireDuration через weapon.isShooting в shoot())
+        if (this.mouseFireHeld && this.weapon.def.fullAuto && this.state === 'playing' && !this.isGameOver) {
+            this.shoot();
+        }
+        
+        // Обновление визуальных эффектов (частицы)
+        this.effects.update(clampedDeltaTime);
         
         // Обновление перезарядки (используем deltaTime для 180 FPS)
         if (this.weapon.isReloading) {
@@ -1479,7 +1604,8 @@ export class Game {
                 this.weapon.isReloading = false;
                 this.weapon.ammo = this.weapon.maxAmmo;
                 this.audioManager.playReloadEndSound();
-                this.renderer.activateReloadFinishShake(200, 10); // 200ms burst with 10px amplitude
+                const finishShake = this.weapon.def.reloadFinishShake;
+                this.renderer.activateReloadFinishShake(finishShake[0], finishShake[1]);
                 console.log('Перезарядка завершена!');
             }
         }
@@ -1667,6 +1793,17 @@ export class Game {
             }
         }
         
+        // Сбор выпавшего оружия (автомат / ракетница)
+        for (let i = this.weaponPickups.length - 1; i >= 0; i--) {
+            const pickup = this.weaponPickups[i];
+            const dist = Math.sqrt((this.player.x - pickup.x) ** 2 + (this.player.y - pickup.y) ** 2);
+            if (dist < this.player.radius + pickup.radius) {
+                this.audioManager.playPickupSound();
+                this.weaponPickups.splice(i, 1);
+                this.acquireWeapon(pickup.weaponId);
+            }
+        }
+        
         // Проверка смерти игрока
         if (this.player.health <= 0 && !this.isGameOver) {
             this.gameOver();
@@ -1694,13 +1831,21 @@ export class Game {
         this.player.health = this.player.maxHealth;
         this.player.angle = 0;
         
-        // Сброс оружия
-        this.weapon.isShooting = false;
-        this.weapon.shootTimer = 0;
-        this.weapon.recoil = 0;
-        this.weapon.ammo = this.weapon.maxAmmo;
-        this.weapon.isReloading = false;
-        this.weapon.reloadTimer = 0;
+        // Оружие остаётся с текущим остатком патронов;
+        // пикапы со старой карты невалидны
+        this.weaponPickups = [];
+        this.lastWeaponDropTime = 0;
+        
+        // Пустое ограниченное оружие исчезает при переходе
+        // (консистентно с scheduleLimitedWeaponExpire)
+        const weaponDef = this.weapon.def;
+        if (weaponDef.limitedAmmo && this.weapon.ammo === 0) {
+            delete this.weaponStates[weaponDef.id];
+            this.weapon = this.weaponStates[DEFAULT_WEAPON_ID];
+        }
+        
+        // Сбрасываем частицы эффектов
+        this.effects.reset();
         
         // Сброс таймеров
         this.safeTimer = this.safeDuration;
@@ -1731,12 +1876,8 @@ export class Game {
         this.player.health = this.player.maxHealth;
         this.player.angle = 0;
         
-        this.weapon.isShooting = false;
-        this.weapon.shootTimer = 0;
-        this.weapon.recoil = 0;
-        this.weapon.ammo = this.weapon.maxAmmo;
-        this.weapon.isReloading = false;
-        this.weapon.reloadTimer = 0;
+        this.resetToDefaultWeapon();
+        this.effects.reset();
         
         this.isGameOver = false;
         this.gameOverTime = 0;
@@ -1794,8 +1935,9 @@ export class Game {
     render() {
         this.renderer.render(
             this.canvas, this.ctx, this.width, this.height, this.keys, this.player, this.weapon,
-            this.MAP, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, this.enemies, this.loot, this.coins,
-            this.coinsCollected, 0, this.player.health, this.isGameOver, this.gameOverTime, this.gameOverIsWin, this.enemiesKilled, this.currentLevel, this.deltaTime
+            this.MAP, TILE_SIZE, MAP_WIDTH, MAP_HEIGHT, this.enemies, this.loot, this.coins, this.weaponPickups,
+            this.coinsCollected, 0, this.player.health, this.isGameOver, this.gameOverTime, this.gameOverIsWin, this.enemiesKilled, this.currentLevel, this.deltaTime,
+            this.effects
         );
         
         // Отрисовка тач-контроллера (джойстики и кнопки поверх игры)

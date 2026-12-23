@@ -100,6 +100,20 @@ export class AudioManager {
     }
     
     /**
+     * Буфер белого шума заданной длительности (для процедурных эффектов)
+     */
+    createNoiseBuffer(duration) {
+        const sampleRate = this.audioContext.sampleRate;
+        const length = Math.max(1, Math.floor(sampleRate * duration));
+        const buffer = this.audioContext.createBuffer(1, length, sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < length; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+        return buffer;
+    }
+    
+    /**
      * Воспроизведение звука выстрела (синтезированный звук)
      */
     playShootSound() {
@@ -204,6 +218,107 @@ export class AudioManager {
         
         oscillator.start(now);
         oscillator.stop(now + 0.15);
+    }
+    
+    /**
+     * Воспроизведение звука запуска ракеты: низкий басовый «пук» + шумовой всплеск
+     */
+    playRocketLaunchSound() {
+        if (!this.audioContext) {
+            this.init();
+        }
+        
+        if (!this.audioContext) return;
+        
+        const now = this.audioContext.currentTime;
+        
+        // Низкий басовый «пук»
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.sfxBus);
+        
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.setValueAtTime(160, now);
+        oscillator.frequency.exponentialRampToValueAtTime(45, now + 0.25);
+        
+        gainNode.gain.setValueAtTime(0.5, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.3);
+        
+        // Шумовой всплеск (свист пролёта ракеты)
+        const noise = this.audioContext.createBufferSource();
+        noise.buffer = this.createNoiseBuffer(0.3);
+        
+        const filter = this.audioContext.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(2500, now);
+        filter.frequency.exponentialRampToValueAtTime(300, now + 0.3);
+        
+        const noiseGain = this.audioContext.createGain();
+        noiseGain.gain.setValueAtTime(0.35, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+        
+        noise.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(this.sfxBus);
+        
+        noise.start(now);
+        noise.stop(now + 0.3);
+    }
+    
+    /**
+     * Воспроизведение звука взрыва: шумовой всплеск с низкочастотным ударом
+     */
+    playExplosionSound() {
+        if (!this.audioContext) {
+            this.init();
+        }
+        
+        if (!this.audioContext) return;
+        
+        const now = this.audioContext.currentTime;
+        const pitch = 0.9 + Math.random() * 0.2;
+        
+        // Низкочастотный удар
+        const oscillator = this.audioContext.createOscillator();
+        const gainNode = this.audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(this.sfxBus);
+        
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(120 * pitch, now);
+        oscillator.frequency.exponentialRampToValueAtTime(30, now + 0.5);
+        
+        gainNode.gain.setValueAtTime(0.7, now);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+        
+        oscillator.start(now);
+        oscillator.stop(now + 0.6);
+        
+        // Шумовой взрыв
+        const noise = this.audioContext.createBufferSource();
+        noise.buffer = this.createNoiseBuffer(0.6);
+        
+        const filter = this.audioContext.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(3000 * pitch, now);
+        filter.frequency.exponentialRampToValueAtTime(150, now + 0.6);
+        
+        const noiseGain = this.audioContext.createGain();
+        noiseGain.gain.setValueAtTime(0.55, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.6);
+        
+        noise.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(this.sfxBus);
+        
+        noise.start(now);
+        noise.stop(now + 0.6);
     }
     
     /**
